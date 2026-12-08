@@ -12,23 +12,570 @@ jobs:
         run: |
           cat > App.swift <<'EOF'
           import SwiftUI
+          import UIKit
+          import Photos
+
+          // MARK: - App
 
           @main
-          struct TesApp: App {
+          struct CardsApp: App {
               var body: some Scene {
-                  WindowGroup { ContentView() }
+                  WindowGroup {
+                      RootView()
+                          .environment(\.layoutDirection, .rightToLeft)
+                          .preferredColorScheme(.dark)
+                  }
               }
           }
 
-          struct ContentView: View {
-              @State private var count = 0
+          // MARK: - Theme
+
+          enum Theme {
+              static let base = Color(red: 0.04, green: 0.03, blue: 0.11)
+              static let violet = Color(red: 0.49, green: 0.30, blue: 1.00)
+              static let pink = Color(red: 1.00, green: 0.30, blue: 0.62)
+              static let cyan = Color(red: 0.20, green: 0.85, blue: 0.95)
+              static let gradient = LinearGradient(colors: [violet, pink],
+                                                   startPoint: .topLeading,
+                                                   endPoint: .bottomTrailing)
+          }
+
+          @MainActor
+          enum Haptics {
+              static func tap() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+              static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+              static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+          }
+
+          @MainActor
+          func hideKeyboard() {
+              UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                              to: nil, from: nil, for: nil)
+          }
+
+          extension String {
+              var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+          }
+
+          extension View {
+              func glass(_ radius: CGFloat = 28) -> some View {
+                  let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                  let edge = LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                  return self
+                      .background(.ultraThinMaterial, in: shape)
+                      .overlay(shape.stroke(edge, lineWidth: 1).allowsHitTesting(false))
+              }
+          }
+
+          // MARK: - Components
+
+          struct AuroraBackground: View {
+              @State private var move = false
 
               var body: some View {
+                  ZStack {
+                      Theme.base
+                      blob(Theme.violet, size: 340, x: move ? 120 : -130, y: move ? -220 : -300)
+                      blob(Theme.pink, size: 300, x: move ? -140 : 130, y: move ? 120 : -20)
+                      blob(Theme.cyan, size: 260, x: move ? 90 : -100, y: move ? 330 : 260)
+                  }
+                  .ignoresSafeArea()
+                  .onAppear {
+                      withAnimation(.easeInOut(duration: 8).repeatForever(autoreverses: true)) {
+                          move = true
+                      }
+                  }
+              }
+
+              private func blob(_ color: Color, size: CGFloat, x: CGFloat, y: CGFloat) -> some View {
+                  Circle()
+                      .fill(color.opacity(0.5))
+                      .frame(width: size, height: size)
+                      .blur(radius: 90)
+                      .offset(x: x, y: y)
+              }
+          }
+
+          struct GlowButtonStyle: ButtonStyle {
+              func makeBody(configuration: Configuration) -> some View {
+                  configuration.label
+                      .font(.headline.bold())
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 17)
+                      .background(Theme.gradient, in: Capsule())
+                      .shadow(color: Theme.pink.opacity(0.5),
+                              radius: configuration.isPressed ? 6 : 18, y: 8)
+                      .scaleEffect(configuration.isPressed ? 0.96 : 1)
+                      .animation(.spring(response: 0.3, dampingFraction: 0.6),
+                                 value: configuration.isPressed)
+              }
+          }
+
+          struct ActionChip: View {
+              let title: String
+              let icon: String
+
+              var body: some View {
+                  Label(title, systemImage: icon)
+                      .font(.subheadline.bold())
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 14)
+                      .glass(18)
+              }
+          }
+
+          struct Header: View {
+              let title: String
+              let subtitle: String
+
+              var body: some View {
+                  VStack(spacing: 6) {
+                      Text(title)
+                          .font(.system(size: 36, weight: .black, design: .rounded))
+                          .foregroundStyle(LinearGradient(colors: [.white, Theme.cyan],
+                                                          startPoint: .top, endPoint: .bottom))
+                      Text(subtitle)
+                          .font(.subheadline)
+                          .foregroundStyle(.white.opacity(0.65))
+                  }
+                  .frame(maxWidth: .infinity)
+                  .padding(.top, 12)
+              }
+          }
+
+          struct MessageBanner: View {
+              let text: String
+
+              var body: some View {
+                  Text(text)
+                      .font(.footnote.bold())
+                      .multilineTextAlignment(.center)
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(14)
+                      .glass(16)
+              }
+          }
+
+          struct SpinnerRing: View {
+              @State private var spin = false
+
+              var body: some View {
+                  Circle()
+                      .trim(from: 0, to: 0.7)
+                      .stroke(AngularGradient(gradient: Gradient(colors: [Theme.cyan, Theme.violet, Theme.pink]),
+                                              center: .center),
+                              style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                      .frame(width: 62, height: 62)
+                      .rotationEffect(.degrees(spin ? 360 : 0))
+                      .onAppear {
+                          withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                              spin = true
+                          }
+                      }
+              }
+          }
+
+          struct InputField: View {
+              let title: String
+              let icon: String
+              @Binding var text: String
+              var isLink: Bool = false
+
+              var body: some View {
+                  VStack(alignment: .leading, spacing: 8) {
+                      Label(title, systemImage: icon)
+                          .font(.footnote.bold())
+                          .foregroundStyle(.white.opacity(0.75))
+                      HStack(spacing: 10) {
+                          field
+                          if isLink { pasteButton }
+                      }
+                      .padding(14)
+                      .background(Color.white.opacity(0.09),
+                                  in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                  }
+              }
+
+              private var field: some View {
+                  TextField(isLink ? "https://..." : title, text: $text)
+                      .keyboardType(isLink ? .URL : .default)
+                      .textInputAutocapitalization(.never)
+                      .autocorrectionDisabled()
+                      .submitLabel(.done)
+                      .environment(\.layoutDirection, isLink ? .leftToRight : .rightToLeft)
+              }
+
+              private var pasteButton: some View {
+                  Button {
+                      if let value = UIPasteboard.general.string { text = value }
+                      Haptics.tap()
+                  } label: {
+                      Image(systemName: "doc.on.clipboard.fill")
+                          .foregroundStyle(Theme.cyan)
+                  }
+              }
+          }
+
+          // MARK: - Cards
+
+          enum PhotoSaver {
+              static func save(_ image: UIImage) async throws {
+                  try await PHPhotoLibrary.shared().performChanges {
+                      _ = PHAssetChangeRequest.creationRequestForAsset(from: image)
+                  }
+              }
+          }
+
+          @MainActor
+          final class CardModel: ObservableObject {
+              @Published var image: UIImage?
+              @Published var isLoading = false
+              @Published var message: String?
+
+              func generate(profile: String, background: String, top: String,
+                            name: String, member: String) async {
+                  guard !profile.trimmed.isEmpty, !background.trimmed.isEmpty else {
+                      message = "أضف رابط الصورة ورابط الخلفية أولاً"
+                      Haptics.error()
+                      return
+                  }
+
+                  var parts = URLComponents(string: "https://api-streamline.vercel.app/cardwelcome")!
+                  parts.queryItems = [
+                      URLQueryItem(name: "profile", value: profile.trimmed),
+                      URLQueryItem(name: "bg", value: background.trimmed),
+                      URLQueryItem(name: "toptext", value: top),
+                      URLQueryItem(name: "username", value: name),
+                      URLQueryItem(name: "member", value: member)
+                  ]
+                  let encoded = parts.percentEncodedQuery ?? ""
+                  parts.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+                  guard let url = parts.url else { return }
+
+                  isLoading = true
+                  message = nil
+                  defer { isLoading = false }
+
+                  do {
+                      var request = URLRequest(url: url)
+                      request.timeoutInterval = 60
+                      let (data, response) = try await URLSession.shared.data(for: request)
+                      let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                      if code == 200, let result = UIImage(data: data) {
+                          withAnimation(.spring(response: 0.6, dampingFraction: 0.75)) {
+                              image = result
+                          }
+                          Haptics.success()
+                      } else {
+                          let body = String(decoding: data.prefix(150), as: UTF8.self)
+                          message = "الخادم لم يرجع صورة (\(code))\n\(body)"
+                          Haptics.error()
+                      }
+                  } catch {
+                      message = "تعذر الاتصال: \(error.localizedDescription)"
+                      Haptics.error()
+                  }
+              }
+
+              func save() async {
+                  guard let current = image else { return }
+                  do {
+                      try await PhotoSaver.save(current)
+                      message = "تم الحفظ في الصور ✅"
+                      Haptics.success()
+                  } catch {
+                      message = "تعذر الحفظ، اسمح للتطبيق بالإضافة إلى الصور من الإعدادات"
+                      Haptics.error()
+                  }
+              }
+          }
+
+          struct CardScreen: View {
+              @ObservedObject var model: CardModel
+              @AppStorage("profile") private var profile = ""
+              @AppStorage("background") private var background = ""
+              @AppStorage("topText") private var topText = "أهلاً وسهلاً"
+              @AppStorage("username") private var username = "اسمك هنا"
+              @AppStorage("member") private var member = "نورتنا"
+
+              var body: some View {
+                  ScrollView(showsIndicators: false) {
+                      VStack(spacing: 20) {
+                          Header(title: "صانع البطاقات", subtitle: "صمّم بطاقة ترحيب في ثوانٍ")
+                          preview
+                          if let message = model.message {
+                              MessageBanner(text: message)
+                          }
+                          form
+                          generateButton
+                      }
+                      .padding(.horizontal, 20)
+                      .padding(.bottom, 24)
+                  }
+                  .scrollDismissesKeyboard(.immediately)
+              }
+
+              private var preview: some View {
+                  VStack(spacing: 14) {
+                      ZStack {
+                          if let picture = model.image {
+                              Image(uiImage: picture)
+                                  .resizable()
+                                  .scaledToFit()
+                                  .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                  .transition(.scale(scale: 0.85).combined(with: .opacity))
+                          } else {
+                              placeholder
+                          }
+                          if model.isLoading { SpinnerRing() }
+                      }
+                      if let picture = model.image { actions(picture) }
+                  }
+                  .padding(14)
+                  .glass()
+              }
+
+              private var placeholder: some View {
+                  VStack(spacing: 12) {
+                      Image(systemName: "sparkles.rectangle.stack.fill")
+                          .font(.system(size: 52))
+                          .foregroundStyle(Theme.gradient)
+                      Text("بطاقتك تظهر هنا")
+                          .foregroundStyle(.white.opacity(0.6))
+                  }
+                  .frame(maxWidth: .infinity)
+                  .frame(height: 190)
+                  .opacity(model.isLoading ? 0.2 : 1)
+              }
+
+              private func actions(_ picture: UIImage) -> some View {
+                  HStack(spacing: 12) {
+                      Button {
+                          Task { await model.save() }
+                      } label: {
+                          ActionChip(title: "حفظ", icon: "square.and.arrow.down.fill")
+                      }
+                      ShareLink(item: Image(uiImage: picture),
+                                preview: SharePreview("بطاقتي", image: Image(uiImage: picture))) {
+                          ActionChip(title: "مشاركة", icon: "square.and.arrow.up.fill")
+                      }
+                  }
+              }
+
+              private var form: some View {
+                  VStack(spacing: 16) {
+                      InputField(title: "رابط الصورة الشخصية", icon: "person.crop.circle.fill",
+                                 text: $profile, isLink: true)
+                      InputField(title: "رابط الخلفية", icon: "photo.fill",
+                                 text: $background, isLink: true)
+                      InputField(title: "النص العلوي", icon: "textformat", text: $topText)
+                      InputField(title: "الاسم", icon: "signature", text: $username)
+                      InputField(title: "العبارة", icon: "quote.bubble.fill", text: $member)
+                  }
+                  .padding(18)
+                  .glass()
+              }
+
+              private var generateButton: some View {
+                  Button {
+                      hideKeyboard()
+                      Haptics.tap()
+                      Task {
+                          await model.generate(profile: profile, background: background,
+                                               top: topText, name: username, member: member)
+                      }
+                  } label: {
+                      Label(model.isLoading ? "جاري التصميم..." : "اصنع البطاقة",
+                            systemImage: "wand.and.stars")
+                  }
+                  .buttonStyle(GlowButtonStyle())
+                  .disabled(model.isLoading)
+              }
+          }
+
+          // MARK: - Questions
+
+          struct QuestionResponse: Decodable {
+              let result: String
+          }
+
+          @MainActor
+          final class QuestionModel: ObservableObject {
+              @Published var question = "اضغط الزر وابدأ"
+              @Published var isLoading = false
+              @Published var count = 0
+
+              func next() async {
+                  guard !isLoading else { return }
+                  isLoading = true
+                  defer { isLoading = false }
+
+                  var request = URLRequest(url: URL(string: "https://api-streamline.vercel.app/qs")!)
+                  request.cachePolicy = .reloadIgnoringLocalCacheData
+                  do {
+                      let (data, _) = try await URLSession.shared.data(for: request)
+                      let answer = try JSONDecoder().decode(QuestionResponse.self, from: data)
+                      withAnimation(.spring(response: 0.55, dampingFraction: 0.7)) {
+                          question = answer.result.trimmed
+                          count += 1
+                      }
+                      Haptics.success()
+                  } catch {
+                      question = "تعذر جلب السؤال، تأكد من الإنترنت وحاول مرة ثانية"
+                      Haptics.error()
+                  }
+              }
+          }
+
+          struct QuestionScreen: View {
+              @ObservedObject var model: QuestionModel
+              @State private var drag: CGSize = .zero
+
+              var body: some View {
+                  VStack(spacing: 20) {
+                      Header(title: "سؤال اليوم", subtitle: "اسحب البطاقة لسؤال جديد")
+                      Spacer(minLength: 0)
+                      swipeableCard
+                      Spacer(minLength: 0)
+                      if model.count > 0 { actions }
+                      Button {
+                          load()
+                      } label: {
+                          Label("سؤال جديد", systemImage: "dice.fill")
+                      }
+                      .buttonStyle(GlowButtonStyle())
+                      .disabled(model.isLoading)
+                  }
+                  .padding(.horizontal, 20)
+                  .padding(.bottom, 16)
+              }
+
+              private var swipeableCard: some View {
+                  ZStack {
+                      card.environment(\.layoutDirection, .rightToLeft)
+                  }
+                  .offset(x: drag.width)
+                  .rotationEffect(.degrees(Double(drag.width) / 18))
+                  .gesture(swipe)
+                  .environment(\.layoutDirection, .leftToRight)
+              }
+
+              private var card: some View {
                   VStack(spacing: 24) {
-                      Text("العدد: \(count)")
-                          .font(.largeTitle)
-                      Button("زيادة") { count += 1 }
-                          .buttonStyle(.borderedProminent)
+                      Image(systemName: "questionmark.bubble.fill")
+                          .font(.system(size: 56))
+                          .foregroundStyle(Theme.gradient)
+                      Text(model.question)
+                          .font(.system(size: 28, weight: .bold, design: .rounded))
+                          .multilineTextAlignment(.center)
+                          .foregroundStyle(.white)
+                          .minimumScaleFactor(0.6)
+                          .id(model.count)
+                          .transition(.scale.combined(with: .opacity))
+                      if model.count > 0 {
+                          Text("السؤال رقم \(model.count)")
+                              .font(.caption)
+                              .foregroundStyle(.white.opacity(0.5))
+                      }
+                  }
+                  .padding(28)
+                  .frame(maxWidth: .infinity, minHeight: 320)
+                  .glass(36)
+                  .overlay(alignment: .top) {
+                      if model.isLoading { SpinnerRing().scaleEffect(0.5) }
+                  }
+              }
+
+              private var actions: some View {
+                  HStack(spacing: 12) {
+                      Button {
+                          UIPasteboard.general.string = model.question
+                          Haptics.success()
+                      } label: {
+                          ActionChip(title: "نسخ", icon: "doc.on.doc.fill")
+                      }
+                      ShareLink(item: model.question) {
+                          ActionChip(title: "مشاركة", icon: "square.and.arrow.up.fill")
+                      }
+                  }
+              }
+
+              private var swipe: some Gesture {
+                  DragGesture()
+                      .onChanged { value in drag = value.translation }
+                      .onEnded { value in
+                          if abs(value.translation.width) > 100 { load() }
+                          withAnimation(.spring()) { drag = .zero }
+                      }
+              }
+
+              private func load() {
+                  Haptics.tap()
+                  Task { await model.next() }
+              }
+          }
+
+          // MARK: - Root
+
+          enum Page: CaseIterable {
+              case cards, questions
+
+              var title: String { self == .cards ? "البطاقات" : "الأسئلة" }
+              var icon: String { self == .cards ? "wand.and.stars" : "bubble.left.and.bubble.right.fill" }
+          }
+
+          struct RootView: View {
+              @State private var page: Page = .cards
+              @StateObject private var cards = CardModel()
+              @StateObject private var questions = QuestionModel()
+              @Namespace private var pill
+
+              var body: some View {
+                  ZStack {
+                      AuroraBackground()
+                      if page == .cards {
+                          CardScreen(model: cards).transition(.opacity)
+                      } else {
+                          QuestionScreen(model: questions).transition(.opacity)
+                      }
+                  }
+                  .safeAreaInset(edge: .bottom) { tabBar }
+              }
+
+              private var tabBar: some View {
+                  HStack(spacing: 6) {
+                      ForEach(Page.allCases, id: \.self) { item in
+                          tabButton(item)
+                      }
+                  }
+                  .padding(6)
+                  .glass(34)
+                  .padding(.horizontal, 40)
+                  .padding(.bottom, 8)
+              }
+
+              private func tabButton(_ item: Page) -> some View {
+                  Button {
+                      Haptics.tap()
+                      hideKeyboard()
+                      withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { page = item }
+                  } label: {
+                      Label(item.title, systemImage: item.icon)
+                          .font(.subheadline.bold())
+                          .foregroundStyle(.white)
+                          .frame(maxWidth: .infinity)
+                          .padding(.vertical, 12)
+                          .background {
+                              if page == item {
+                                  Capsule()
+                                      .fill(Theme.gradient)
+                                      .matchedGeometryEffect(id: "pill", in: pill)
+                              }
+                          }
                   }
               }
           }
@@ -36,23 +583,25 @@ jobs:
 
       - name: Compile
         run: |
-          mkdir -p Payload/tes.app
+          mkdir -p Payload/cards.app
           xcrun --sdk iphoneos swiftc \
             -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
             -target arm64-apple-ios16.0 \
+            -swift-version 5 \
             -parse-as-library -O \
-            App.swift -o Payload/tes.app/tes
+            App.swift -o Payload/cards.app/cards
 
       - name: Add Info.plist
         run: |
-          cat > Payload/tes.app/Info.plist <<'EOF'
+          cat > Payload/cards.app/Info.plist <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-              <key>CFBundleExecutable</key><string>tes</string>
-              <key>CFBundleIdentifier</key><string>com.example.tes</string>
-              <key>CFBundleName</key><string>tes</string>
+              <key>CFBundleExecutable</key><string>cards</string>
+              <key>CFBundleIdentifier</key><string>com.example.cards</string>
+              <key>CFBundleName</key><string>cards</string>
+              <key>CFBundleDisplayName</key><string>بطاقاتي</string>
               <key>CFBundlePackageType</key><string>APPL</string>
               <key>CFBundleShortVersionString</key><string>1.0</string>
               <key>CFBundleVersion</key><string>1</string>
@@ -62,15 +611,20 @@ jobs:
               <key>LSRequiresIPhoneOS</key><true/>
               <key>UIDeviceFamily</key><array><integer>1</integer></array>
               <key>UILaunchScreen</key><dict/>
+              <key>UIUserInterfaceStyle</key><string>Dark</string>
+              <key>UISupportedInterfaceOrientations</key>
+              <array><string>UIInterfaceOrientationPortrait</string></array>
+              <key>NSPhotoLibraryAddUsageDescription</key>
+              <string>لحفظ البطاقة في ألبوم الصور</string>
           </dict>
           </plist>
           EOF
 
       - name: Package IPA
-        run: zip -qr tes.ipa Payload
+        run: zip -qr cards.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: tes-ipa
-          path: tes.ipa
+          name: cards-ipa
+          path: cards.ipa
