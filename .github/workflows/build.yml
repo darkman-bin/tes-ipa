@@ -1,0 +1,76 @@
+name: Build IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Write app code
+        run: |
+          cat > App.swift <<'EOF'
+          import SwiftUI
+
+          @main
+          struct TesApp: App {
+              var body: some Scene {
+                  WindowGroup { ContentView() }
+              }
+          }
+
+          struct ContentView: View {
+              @State private var count = 0
+
+              var body: some View {
+                  VStack(spacing: 24) {
+                      Text("العدد: \(count)")
+                          .font(.largeTitle)
+                      Button("زيادة") { count += 1 }
+                          .buttonStyle(.borderedProminent)
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile
+        run: |
+          mkdir -p Payload/tes.app
+          xcrun --sdk iphoneos swiftc \
+            -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -target arm64-apple-ios16.0 \
+            -parse-as-library -O \
+            App.swift -o Payload/tes.app/tes
+
+      - name: Add Info.plist
+        run: |
+          cat > Payload/tes.app/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleExecutable</key><string>tes</string>
+              <key>CFBundleIdentifier</key><string>com.example.tes</string>
+              <key>CFBundleName</key><string>tes</string>
+              <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleShortVersionString</key><string>1.0</string>
+              <key>CFBundleVersion</key><string>1</string>
+              <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+              <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+              <key>MinimumOSVersion</key><string>16.0</string>
+              <key>LSRequiresIPhoneOS</key><true/>
+              <key>UIDeviceFamily</key><array><integer>1</integer></array>
+              <key>UILaunchScreen</key><dict/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Package IPA
+        run: zip -qr tes.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: tes-ipa
+          path: tes.ipa
