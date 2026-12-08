@@ -17,6 +17,7 @@ jobs:
           import Vision
           import AVFoundation
           import Accelerate
+          import Compression
           import UniformTypeIdentifiers
 
           // MARK: - App
@@ -242,6 +243,113 @@ jobs:
               return String(bytes: bytes[14..<(14 + length)], encoding: .utf8)
           }
 
+          // MARK: - Files
+
+          func unzip(_ data: Data) -> [String: Data] {
+              let bytes = [UInt8](data)
+              let size = bytes.count
+              func u16(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i + 1]) << 8 }
+              func u32(_ i: Int) -> Int { u16(i) | u16(i + 2) << 16 }
+              guard size >= 22 else { return [:] }
+              var end = size - 22
+              while end >= 0 && u32(end) != 0x06054b50 { end -= 1 }
+              guard end >= 0 else { return [:] }
+              let count = u16(end + 10)
+              var entry = u32(end + 16)
+              var files: [String: Data] = [:]
+              for _ in 0..<count {
+                  guard entry + 46 <= size, u32(entry) == 0x02014b50 else { break }
+                  let method = u16(entry + 10)
+                  let packed = u32(entry + 20)
+                  let unpacked = u32(entry + 24)
+                  let nameLength = u16(entry + 28)
+                  let skip = u16(entry + 30) + u16(entry + 32)
+                  let local = u32(entry + 42)
+                  guard entry + 46 + nameLength <= size else { break }
+                  let name = String(decoding: bytes[(entry + 46)..<(entry + 46 + nameLength)], as: UTF8.self)
+                  entry += 46 + nameLength + skip
+                  guard local + 30 <= size, unpacked > 0, unpacked < 20_000_000 else { continue }
+                  let start = local + 30 + u16(local + 26) + u16(local + 28)
+                  guard packed > 0, start + packed <= size else { continue }
+                  let body = Array(bytes[start..<(start + packed)])
+                  if method == 0 {
+                      files[name] = Data(body)
+                  } else if method == 8 {
+                      var output = [UInt8](repeating: 0, count: unpacked)
+                      let written = compression_decode_buffer(&output, unpacked, body, body.count,
+                                                              nil, COMPRESSION_ZLIB)
+                      if written == unpacked { files[name] = Data(output) }
+                  }
+              }
+              return files
+          }
+
+          func collectFiles(_ urls: [URL]) -> [String: Data] {
+              var files: [String: Data] = [:]
+              for url in urls {
+                  let access = url.startAccessingSecurityScopedResource()
+                  defer { if access { url.stopAccessingSecurityScopedResource() } }
+                  guard let data = try? Data(contentsOf: url) else { continue }
+                  if url.pathExtension.lowercased() == "zip" {
+                      for (name, content) in unzip(data) {
+                          files[(name as NSString).lastPathComponent] = content
+                      }
+                  } else {
+                      files[url.lastPathComponent] = data
+                  }
+              }
+              return files
+          }
+
+          func appFolderFiles() -> [URL] {
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+              guard let walker = FileManager.default.enumerator(at: documents,
+                                                                includingPropertiesForKeys: nil)
+              else { return [] }
+              var found: [URL] = []
+              for case let url as URL in walker {
+                  if url.lastPathComponent == "samples" {
+                      walker.skipDescendants()
+                      continue
+                  }
+                  let kind = url.pathExtension.lowercased()
+                  if kind == "zip" || kind == "s" || kind == "jpg" { found.append(url) }
+              }
+              return found
+          }
+
+          struct DocumentPicker: UIViewControllerRepresentable {
+              var multiple: Bool
+              var onPick: ([URL]) -> Void
+
+              func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+                  let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.data],
+                                                              asCopy: true)
+                  picker.allowsMultipleSelection = multiple
+                  picker.delegate = context.coordinator
+                  return picker
+              }
+
+              func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+
+              func makeCoordinator() -> Coordinator {
+                  Coordinator(onPick: onPick)
+              }
+
+              final class Coordinator: NSObject, UIDocumentPickerDelegate {
+                  let onPick: ([URL]) -> Void
+
+                  init(onPick: @escaping ([URL]) -> Void) {
+                      self.onPick = onPick
+                  }
+
+                  func documentPicker(_ controller: UIDocumentPickerViewController,
+                                      didPickDocumentsAt urls: [URL]) {
+                      onPick(urls)
+                  }
+              }
+          }
+
           struct Movie: Transferable {
               let url: URL
 
@@ -398,10 +506,10 @@ jobs:
               }
 
               @discardableResult
-              func save(_ result: Processed, label: String, store: Store) -> Bool {
+              func save(_ result: Processed, label: String, store: Store, date: Date = Date()) -> Bool {
                   guard let jpeg = result.image.shrunk(to: 640).jpegData(compressionQuality: 0.8)
                   else { return false }
-                  store.add(label: label, features: result.features, jpeg: jpeg)
+                  store.add(label: label, features: result.features, jpeg: jpeg, date: date)
                   return true
               }
 
@@ -500,33 +608,42 @@ jobs:
               }
 
               func importAndroid(_ urls: [URL], store: Store) async {
-                  begin("جاري استيراد أمثلة الأندرويد...")
+                  begin("جاري قراءة الملفات...")
                   defer { busy = false }
+                  let files = await Task.detached { collectFiles(urls) }.value
                   var names: [String: String] = [:]
                   var pictures: [String: Data] = [:]
-                  for url in urls {
-                      let access = url.startAccessingSecurityScopedResource()
-                      if let data = try? Data(contentsOf: url) {
-                          let key = url.deletingPathExtension().lastPathComponent
-                          let kind = url.pathExtension.lowercased()
-                          if kind == "s" { names[key] = androidLabel(data) }
-                          if kind == "jpg" { pictures[key] = data }
-                      }
-                      if access { url.stopAccessingSecurityScopedResource() }
+                  for (name, data) in files {
+                      let file = name as NSString
+                      let key = file.deletingPathExtension
+                      let kind = file.pathExtension.lowercased()
+                      if key.hasPrefix(".") { continue }
+                      if kind == "s" { names[key] = androidLabel(data) }
+                      if kind == "jpg" { pictures[key] = data }
+                  }
+                  let keys = names.keys.filter { pictures[$0] != nil }.sorted()
+                  guard !keys.isEmpty else {
+                      message = "لم أجد أمثلة. اختر ملف training-iphone.zip"
+                      return
                   }
                   var added = 0
-                  var done = 0
-                  for (key, label) in names {
+                  var skipped = 0
+                  for (index, key) in keys.enumerated() {
                       if cancelled { break }
-                      if let data = pictures[key],
-                         let picture = UIImage(data: data),
-                         let result = await process(picture) {
-                          if save(result, label: label, store: store) { added += 1 }
+                      message = "جاري الاستيراد: \(index + 1) من \(keys.count)"
+                      let date = Date(timeIntervalSince1970: (Double(key) ?? 0) / 1000)
+                      let label = names[key] ?? ""
+                      if store.samples.contains(where: { $0.date == date && $0.label == label }) {
+                          skipped += 1
+                      } else if let data = pictures[key],
+                                let picture = UIImage(data: data),
+                                let result = await process(picture) {
+                          if save(result, label: label, store: store, date: date) { added += 1 }
                       }
-                      done += 1
-                      progress = Double(done) / Double(names.count)
+                      progress = Double(index + 1) / Double(keys.count)
                   }
-                  message = "استورد \(added) مثال"
+                  let note = skipped > 0 ? " (موجود مسبقاً: \(skipped))" : ""
+                  message = "استورد \(added) مثال" + note
               }
           }
 
@@ -719,6 +836,7 @@ jobs:
 
               var body: some View {
                   Screen(title: "تدريب") {
+                      StatusPanel(worker: worker)
                       chooser
                       PhotosPicker(selection: $photos, matching: .images) {
                           BigButton(title: "أضف لقطات شاشة", icon: "photo.on.rectangle")
@@ -734,10 +852,16 @@ jobs:
                           BigButton(title: "استيراد أمثلة الأندرويد", icon: "square.and.arrow.down")
                       }
                       .disabled(worker.busy)
-                      Text("للأندرويد: فك ضغط النسخة الاحتياطية في تطبيق الملفات، ثم حدد كل ملفات s و jpg معاً")
+                      Text("اختر ملف training-iphone.zip مباشرة، بدون فك ضغط")
                           .font(.caption)
                           .foregroundStyle(.secondary)
-                      StatusPanel(worker: worker)
+                      Button {
+                          let found = appFolderFiles()
+                          Task { await worker.importAndroid(found, store: store) }
+                      } label: {
+                          BigButton(title: "استيراد من مجلد التطبيق", icon: "folder")
+                      }
+                      .disabled(worker.busy)
                   }
                   .onChange(of: photos) { items in
                       guard !items.isEmpty else { return }
@@ -751,10 +875,12 @@ jobs:
                       video = nil
                       Task { await worker.teach(video: item, label: name, store: store) }
                   }
-                  .fileImporter(isPresented: $importing, allowedContentTypes: [.data],
-                                allowsMultipleSelection: true) { result in
-                      guard let urls = try? result.get() else { return }
-                      Task { await worker.importAndroid(urls, store: store) }
+                  .sheet(isPresented: $importing) {
+                      DocumentPicker(multiple: true) { urls in
+                          importing = false
+                          Task { await worker.importAndroid(urls, store: store) }
+                      }
+                      .ignoresSafeArea()
                   }
               }
 
@@ -830,10 +956,14 @@ jobs:
                           settings
                       }
                   }
-                  .fileImporter(isPresented: $restoring, allowedContentTypes: [.data]) { result in
-                      if let url = try? result.get() {
-                          report = "استرجع \(store.restore(url)) مثال"
+                  .sheet(isPresented: $restoring) {
+                      DocumentPicker(multiple: false) { urls in
+                          restoring = false
+                          if let url = urls.first {
+                              report = "استرجع \(store.restore(url)) مثال"
+                          }
                       }
+                      .ignoresSafeArea()
                   }
               }
 
@@ -908,6 +1038,9 @@ jobs:
                           .tabItem { Label("الأمثلة", systemImage: "square.grid.2x2.fill") }
                   }
                   .tint(Theme.orange)
+                  .onChange(of: worker.busy) { busy in
+                      UIApplication.shared.isIdleTimerDisabled = busy
+                  }
               }
           }
           EOF
@@ -988,14 +1121,16 @@ jobs:
               <key>CFBundleName</key><string>screens</string>
               <key>CFBundleDisplayName</key><string>مميّز الشاشة</string>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleShortVersionString</key><string>1.0</string>
-              <key>CFBundleVersion</key><string>1</string>
+              <key>CFBundleShortVersionString</key><string>1.1</string>
+              <key>CFBundleVersion</key><string>2</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
               <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
               <key>MinimumOSVersion</key><string>16.0</string>
               <key>LSRequiresIPhoneOS</key><true/>
               <key>UIDeviceFamily</key><array><integer>1</integer></array>
               <key>UILaunchScreen</key><dict/>
+              <key>UIFileSharingEnabled</key><true/>
+              <key>LSSupportsOpeningDocumentsInPlace</key><true/>
               <key>UIUserInterfaceStyle</key><string>Dark</string>
               <key>UISupportedInterfaceOrientations</key>
               <array><string>UIInterfaceOrientationPortrait</string></array>
