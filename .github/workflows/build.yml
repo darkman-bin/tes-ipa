@@ -13,19 +13,16 @@ jobs:
           cat > App.swift <<'EOF'
           import SwiftUI
           import UIKit
-          import MapKit
-          import CoreLocation
-          import CoreMotion
-          import CoreBluetooth
+          import PhotosUI
+          import Vision
           import AVFoundation
-          import Photos
-          import Contacts
-          import EventKit
+          import Accelerate
+          import UniformTypeIdentifiers
 
           // MARK: - App
 
           @main
-          struct OpsApp: App {
+          struct ScreenSenseApp: App {
               var body: some Scene {
                   WindowGroup {
                       RootView()
@@ -35,1015 +32,903 @@ jobs:
               }
           }
 
-          // MARK: - Style
-
-          enum Hacker {
-              static let green = Color(red: 0.0, green: 1.0, blue: 0.55)
-              static let dim = Color(red: 0.0, green: 1.0, blue: 0.55).opacity(0.55)
-              static let black = Color(red: 0.008, green: 0.024, blue: 0.031)
+          enum Theme {
+              static let background = Color(red: 0.05, green: 0.05, blue: 0.08)
+              static let orange = Color(red: 1.0, green: 0.55, blue: 0.1)
+              static let red = Color(red: 0.9, green: 0.18, blue: 0.28)
+              static let gradient = LinearGradient(colors: [orange, red],
+                                                   startPoint: .topLeading,
+                                                   endPoint: .bottomTrailing)
           }
 
-          func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-              .system(size: size, weight: weight, design: .monospaced)
+          let defaultLabels = ["اللوبي", "المتجر", "قائمة الأصدقاء", "داخل الجيم"]
+
+          // MARK: - Models
+
+          struct Sample: Codable, Identifiable, Sendable {
+              var id: UUID
+              var label: String
+              var date: Date
+              var vector: [Float]
+              var words: [String]
           }
 
-          @MainActor
-          func buzz(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
-              UIImpactFeedbackGenerator(style: style).impactOccurred()
+          struct Features: Sendable {
+              var vector: [Float]
+              var words: [String]
           }
 
-          @MainActor
-          func openSettings() {
-              if let url = URL(string: UIApplication.openSettingsURLString) {
-                  UIApplication.shared.open(url)
-              }
+          struct Score: Identifiable, Sendable {
+              var label: String
+              var value: Float
+              var id: String { label }
           }
 
-          extension View {
-              func panel() -> some View {
-                  let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                  return self
-                      .padding(16)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .background(Hacker.green.opacity(0.07), in: shape)
-                      .overlay(shape.stroke(Hacker.green.opacity(0.35), lineWidth: 1)
-                          .allowsHitTesting(false))
-              }
-          }
+          struct Verdict: Sendable {
+              var scores: [Score]
+              var confident: Bool
 
-          struct NeonButtonStyle: ButtonStyle {
-              func makeBody(configuration: Configuration) -> some View {
-                  configuration.label
-                      .font(mono(16, .bold))
-                      .foregroundStyle(Hacker.black)
-                      .frame(maxWidth: .infinity)
-                      .padding(.vertical, 14)
-                      .background(Hacker.green,
-                                  in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                      .shadow(color: Hacker.green.opacity(0.6),
-                              radius: configuration.isPressed ? 4 : 14)
-                      .scaleEffect(configuration.isPressed ? 0.97 : 1)
+              var title: String {
+                  guard let top = scores.first else { return "لا توجد أمثلة" }
+                  return confident ? top.label : "غير متأكد"
               }
           }
 
-          struct ScreenTitle: View {
-              let text: String
-
-              var body: some View {
-                  Text(verbatim: "> " + text)
-                      .font(mono(28, .black))
-                      .foregroundStyle(Hacker.green)
-                      .shadow(color: Hacker.green.opacity(0.8), radius: 10)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(.top, 10)
-              }
+          struct BackupItem: Codable {
+              var sample: Sample
+              var jpeg: Data
           }
 
-          struct GridBackground: View {
-              var body: some View {
-                  ZStack {
-                      Hacker.black
-                      Canvas { context, size in
-                          var path = Path()
-                          for x in stride(from: CGFloat(0), through: size.width, by: 28) {
-                              path.move(to: CGPoint(x: x, y: 0))
-                              path.addLine(to: CGPoint(x: x, y: size.height))
-                          }
-                          for y in stride(from: CGFloat(0), through: size.height, by: 28) {
-                              path.move(to: CGPoint(x: 0, y: y))
-                              path.addLine(to: CGPoint(x: size.width, y: y))
-                          }
-                          context.stroke(path, with: .color(Hacker.green.opacity(0.08)), lineWidth: 1)
-                      }
-                  }
-                  .ignoresSafeArea()
-              }
+          struct Processed: @unchecked Sendable {
+              var image: UIImage
+              var features: Features
           }
 
-          // MARK: - Radar
-
-          struct Blip: Identifiable {
-              let id: UUID
-              let angle: Double
-              let distance: Double
+          struct Segment: Identifiable {
+              let id = UUID()
+              var label: String
+              var start: Double
+              var end: Double
+              var thumbnail: UIImage
           }
 
-          func drawRadar(_ context: GraphicsContext, size: CGSize, degrees: Double, blips: [Blip]) {
-              let center = CGPoint(x: size.width / 2, y: size.height / 2)
-              let radius = min(size.width, size.height) / 2 - 4
-              let line = Hacker.green.opacity(0.45)
-
-              for step in 1...3 {
-                  let r = radius * CGFloat(step) / 3
-                  let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
-                  context.stroke(Path(ellipseIn: rect), with: .color(line), lineWidth: 1)
-              }
-
-              var cross = Path()
-              cross.move(to: CGPoint(x: center.x - radius, y: center.y))
-              cross.addLine(to: CGPoint(x: center.x + radius, y: center.y))
-              cross.move(to: CGPoint(x: center.x, y: center.y - radius))
-              cross.addLine(to: CGPoint(x: center.x, y: center.y + radius))
-              context.stroke(cross, with: .color(line), lineWidth: 1)
-
-              for index in 0..<40 {
-                  let end = degrees - Double(index) * 2
-                  var wedge = Path()
-                  wedge.move(to: center)
-                  wedge.addArc(center: center, radius: radius,
-                               startAngle: .degrees(end - 2), endAngle: .degrees(end),
-                               clockwise: false)
-                  wedge.closeSubpath()
-                  let alpha = 0.4 * (1 - Double(index) / 40)
-                  context.fill(wedge, with: .color(Hacker.green.opacity(alpha)))
-              }
-
-              for blip in blips {
-                  let r = radius * CGFloat(blip.distance)
-                  let x = center.x + r * CGFloat(cos(blip.angle))
-                  let y = center.y + r * CGFloat(sin(blip.angle))
-                  let dot = CGRect(x: x - 4, y: y - 4, width: 8, height: 8)
-                  context.fill(Path(ellipseIn: dot.insetBy(dx: -5, dy: -5)),
-                               with: .color(Hacker.green.opacity(0.3)))
-                  context.fill(Path(ellipseIn: dot), with: .color(.white))
-              }
+          enum EngineError: Error {
+              case noResult
           }
 
-          struct RadarView: View {
-              var blips: [Blip] = []
-              var active: Bool
+          // MARK: - Recognition engine
 
-              var body: some View {
-                  TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
-                      let seconds = timeline.date.timeIntervalSinceReferenceDate
-                      let degrees = seconds.truncatingRemainder(dividingBy: 3) * 120
-                      Canvas { context, size in
-                          drawRadar(context, size: size, degrees: degrees, blips: blips)
-                      }
-                  }
-                  .aspectRatio(1, contentMode: .fit)
-                  .environment(\.layoutDirection, .leftToRight)
-              }
-          }
-
-          // MARK: - Sensors
-
-          final class SensorHub: NSObject, ObservableObject, CLLocationManagerDelegate {
-              @Published var running = false
-              @Published var latitude: Double?
-              @Published var longitude: Double?
-              @Published var altitude: Double?
-              @Published var speed: Double = 0
-              @Published var heading: Double = 0
-              @Published var gForce: Double = 0
-              @Published var tilt: Double = 0
-              @Published var pressure: Double?
-              @Published var sound: Double = 0
-              @Published var micDenied = false
-              @Published var locationDenied = false
-
-              private let location = CLLocationManager()
-              private let motion = CMMotionManager()
-              private let altimeter = CMAltimeter()
-              private var recorder: AVAudioRecorder?
-              private var meterTask: Task<Void, Never>?
-              private var wantsLocation = false
-
-              override init() {
-                  super.init()
-                  location.delegate = self
-                  location.desiredAccuracy = kCLLocationAccuracyBest
-              }
-
-              func requestLocation() {
-                  wantsLocation = true
-                  location.requestWhenInUseAuthorization()
-                  location.startUpdatingLocation()
-              }
-
-              @MainActor
-              func start() {
-                  guard !running else { return }
-                  running = true
-                  requestLocation()
-                  location.startUpdatingHeading()
-                  startMotion()
-                  meterTask = Task { @MainActor [weak self] in
-                      guard let self else { return }
-                      await self.listen()
-                  }
-              }
-
-              @MainActor
-              func stop() {
-                  running = false
-                  wantsLocation = false
-                  meterTask?.cancel()
-                  meterTask = nil
-                  if recorder != nil {
-                      recorder?.stop()
-                      recorder = nil
-                      try? AVAudioSession.sharedInstance()
-                          .setActive(false, options: .notifyOthersOnDeactivation)
-                  }
-                  location.stopUpdatingLocation()
-                  location.stopUpdatingHeading()
-                  motion.stopDeviceMotionUpdates()
-                  altimeter.stopRelativeAltitudeUpdates()
-                  sound = 0
-              }
-
-              private func startMotion() {
-                  if motion.isDeviceMotionAvailable {
-                      motion.deviceMotionUpdateInterval = 0.1
-                      motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-                          guard let data else { return }
-                          let a = data.userAcceleration
-                          self?.gForce = (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot()
-                          self?.tilt = data.attitude.pitch * 180 / Double.pi
-                      }
-                  }
-                  if CMAltimeter.isRelativeAltitudeAvailable() {
-                      altimeter.startRelativeAltitudeUpdates(to: .main) { [weak self] data, _ in
-                          guard let data else { return }
-                          self?.pressure = data.pressure.doubleValue * 10
-                      }
-                  }
-              }
-
-              @MainActor
-              private func listen() async {
-                  let granted = await AVCaptureDevice.requestAccess(for: .audio)
-                  micDenied = !granted
-                  guard granted, running, !Task.isCancelled else { return }
-                  do {
-                      let session = AVAudioSession.sharedInstance()
-                      try session.setCategory(.playAndRecord, mode: .measurement,
-                                              options: [.mixWithOthers])
-                      try session.setActive(true)
-                      let settings: [String: Any] = [
-                          AVFormatIDKey: Int(kAudioFormatAppleLossless),
-                          AVSampleRateKey: 44100.0,
-                          AVNumberOfChannelsKey: 1
-                      ]
-                      let meter = try AVAudioRecorder(url: URL(fileURLWithPath: "/dev/null"),
-                                                      settings: settings)
-                      meter.isMeteringEnabled = true
-                      meter.record()
-                      recorder = meter
-                      while !Task.isCancelled {
-                          meter.updateMeters()
-                          let decibels = Double(meter.averagePower(forChannel: 0))
-                          sound = max(0, min(1, (decibels + 60) / 60))
-                          try await Task.sleep(nanoseconds: 120_000_000)
-                      }
-                  } catch {
-                      sound = 0
-                  }
-              }
-
-              func locationManager(_ manager: CLLocationManager,
-                                   didUpdateLocations locations: [CLLocation]) {
-                  guard let last = locations.last else { return }
-                  latitude = last.coordinate.latitude
-                  longitude = last.coordinate.longitude
-                  altitude = last.altitude
-                  speed = max(0, last.speed) * 3.6
-              }
-
-              func locationManager(_ manager: CLLocationManager,
-                                   didUpdateHeading newHeading: CLHeading) {
-                  heading = newHeading.trueHeading >= 0
-                      ? newHeading.trueHeading : newHeading.magneticHeading
-              }
-
-              func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
-
-              func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-                  let status = manager.authorizationStatus
-                  locationDenied = status == .denied || status == .restricted
-                  if wantsLocation && (status == .authorizedWhenInUse || status == .authorizedAlways) {
-                      manager.startUpdatingLocation()
-                      if running { manager.startUpdatingHeading() }
-                  }
-              }
-          }
-
-          struct Stat: View {
-              let title: String
-              let value: String
-              let unit: String
-
-              var body: some View {
-                  VStack(alignment: .leading, spacing: 4) {
-                      Text(title).font(mono(12)).foregroundStyle(Hacker.dim)
-                      Text(verbatim: value)
-                          .font(mono(28, .bold))
-                          .foregroundStyle(Hacker.green)
-                          .lineLimit(1)
-                          .minimumScaleFactor(0.5)
-                      Text(unit).font(mono(11)).foregroundStyle(Hacker.dim)
-                  }
-                  .panel()
-              }
-          }
-
-          struct SensorScreen: View {
-              @ObservedObject var hub: SensorHub
-
-              var body: some View {
-                  ScrollView(showsIndicators: false) {
-                      VStack(spacing: 14) {
-                          ScreenTitle(text: "رادار الحساسات")
-                          compass
-                          grid
-                          coordinates
-                          soundMeter
-                          if hub.micDenied || hub.locationDenied {
-                              Button("إذن مرفوض، افتح الإعدادات") { openSettings() }
-                                  .buttonStyle(NeonButtonStyle())
-                          }
-                          Button(hub.running ? "إيقاف المسح" : "ابدأ المسح") {
-                              buzz(.heavy)
-                              if hub.running { hub.stop() } else { hub.start() }
-                          }
-                          .buttonStyle(NeonButtonStyle())
-                      }
-                      .padding(.horizontal, 18)
-                      .padding(.bottom, 20)
-                  }
-                  .onDisappear { hub.stop() }
-              }
-
-              private var compass: some View {
-                  ZStack {
-                      RadarView(active: hub.running)
-                      Image(systemName: "location.north.fill")
-                          .font(.system(size: 34))
-                          .foregroundStyle(.white)
-                          .rotationEffect(.degrees(-hub.heading))
-                          .environment(\.layoutDirection, .leftToRight)
-                  }
-                  .frame(maxWidth: 230)
-              }
-
-              private var grid: some View {
-                  LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                      Stat(title: "السرعة", value: String(format: "%.1f", hub.speed), unit: "كم/س")
-                      Stat(title: "الاتجاه", value: String(format: "%.0f°", hub.heading), unit: compassName)
-                      Stat(title: "الارتفاع", value: number(hub.altitude, "%.0f"), unit: "متر")
-                      Stat(title: "الضغط الجوي", value: number(hub.pressure, "%.0f"), unit: "hPa")
-                      Stat(title: "قوة الحركة", value: String(format: "%.2f", hub.gForce), unit: "G")
-                      Stat(title: "الميلان", value: String(format: "%.0f°", hub.tilt), unit: "درجة")
-                  }
-              }
-
-              private var coordinates: some View {
-                  VStack(alignment: .leading, spacing: 6) {
-                      Text("الإحداثيات").font(mono(12)).foregroundStyle(Hacker.dim)
-                      Text(verbatim: number(hub.latitude, "%.5f") + " , " + number(hub.longitude, "%.5f"))
-                          .font(mono(18, .bold))
-                          .foregroundStyle(Hacker.green)
-                          .environment(\.layoutDirection, .leftToRight)
-                  }
-                  .panel()
-              }
-
-              private var soundMeter: some View {
-                  VStack(alignment: .leading, spacing: 8) {
-                      Text(verbatim: "مستوى الصوت \(Int(hub.sound * 100))%")
-                          .font(mono(12))
-                          .foregroundStyle(Hacker.dim)
-                      HStack(spacing: 3) {
-                          ForEach(0..<24, id: \.self) { index in
-                              RoundedRectangle(cornerRadius: 2)
-                                  .fill(Double(index) / 24 < hub.sound
-                                        ? Hacker.green : Hacker.green.opacity(0.12))
-                                  .frame(height: 34)
-                          }
-                      }
-                  }
-                  .panel()
-              }
-
-              private var compassName: String {
-                  let names = ["شمال", "شمال شرق", "شرق", "جنوب شرق",
-                               "جنوب", "جنوب غرب", "غرب", "شمال غرب"]
-                  return names[Int((hub.heading + 22.5) / 45) % 8]
-              }
-
-              private func number(_ value: Double?, _ format: String) -> String {
-                  guard let value else { return "--" }
-                  return String(format: format, value)
-              }
-          }
-
-          // MARK: - Bluetooth
-
-          struct Device: Identifiable {
-              let id: UUID
-              var name: String
-              var rssi: Double
-              var seen: Date
-
-              var strength: Int { Int(max(0, min(1, (rssi + 100) / 60)) * 100) }
-
-              var proximity: String {
-                  if rssi > -55 { return "قريب جداً" }
-                  if rssi > -70 { return "قريب" }
-                  if rssi > -85 { return "متوسط" }
-                  return "بعيد"
-              }
-          }
-
-          final class BluetoothHunter: NSObject, ObservableObject, CBCentralManagerDelegate {
-              @Published var devices: [Device] = []
-              @Published var scanning = false
-              @Published var status = "اضغط الزر لبدء الصيد"
-              @Published var targetID: UUID?
-
-              private var central: CBCentralManager?
-              private var found: [UUID: Device] = [:]
-              private var refresh: Timer?
-
-              var target: Device? { devices.first { $0.id == targetID } }
-
-              func start() {
-                  scanning = true
-                  status = "جاري البحث..."
-                  if let central {
-                      centralManagerDidUpdateState(central)
-                  } else {
-                      central = CBCentralManager(delegate: self, queue: .main)
-                  }
-                  refresh?.invalidate()
-                  refresh = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
-                      self?.publish()
-                  }
-              }
-
-              func stop() {
-                  scanning = false
-                  refresh?.invalidate()
-                  refresh = nil
-                  if central?.state == .poweredOn { central?.stopScan() }
-                  status = "توقف البحث"
-              }
-
-              private func publish() {
-                  let limit = Date().addingTimeInterval(-15)
-                  found = found.filter { $0.value.seen > limit }
-                  devices = found.values.sorted { $0.rssi > $1.rssi }
-              }
-
-              func centralManagerDidUpdateState(_ central: CBCentralManager) {
-                  switch central.state {
-                  case .poweredOn:
-                      if scanning {
-                          central.scanForPeripherals(
-                              withServices: nil,
-                              options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
-                          status = "جاري البحث..."
-                      }
-                  case .poweredOff:
-                      status = "شغّل البلوتوث أولاً"
-                  case .unauthorized:
-                      status = "إذن البلوتوث مرفوض، فعّله من الإعدادات"
-                  default:
-                      status = "جاري تجهيز البلوتوث..."
-                  }
-              }
-
-              func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
-                                  advertisementData: [String: Any], rssi RSSI: NSNumber) {
-                  let value = RSSI.doubleValue
-                  guard value < 0 else { return }
-                  let id = peripheral.identifier
-                  let advertised = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-                  let name = peripheral.name ?? advertised ?? "جهاز غير معروف"
-                  if var device = found[id] {
-                      device.rssi = device.rssi * 0.7 + value * 0.3
-                      device.seen = Date()
-                      device.name = name
-                      found[id] = device
-                  } else {
-                      found[id] = Device(id: id, name: name, rssi: value, seen: Date())
-                  }
-              }
-          }
-
-          struct BluetoothScreen: View {
-              @ObservedObject var hunter: BluetoothHunter
-
-              var body: some View {
-                  ScrollView(showsIndicators: false) {
-                      VStack(spacing: 14) {
-                          ScreenTitle(text: "صائد البلوتوث")
-                          RadarView(blips: blips, active: hunter.scanning)
-                              .frame(maxWidth: 250)
-                          Text(verbatim: "\(hunter.status) (\(hunter.devices.count))")
-                              .font(mono(13))
-                              .foregroundStyle(Hacker.dim)
-                          Button(hunter.scanning ? "إيقاف الصيد" : "ابدأ الصيد") {
-                              buzz(.heavy)
-                              if hunter.scanning { hunter.stop() } else { hunter.start() }
-                          }
-                          .buttonStyle(NeonButtonStyle())
-                          if let target = hunter.target {
-                              targetPanel(target)
-                          }
-                          ForEach(hunter.devices) { device in
-                              row(device)
-                          }
-                          Text("الاتجاه في الرادار رمزي، والقرب من المركز يعني إشارة أقوى")
-                              .font(mono(11))
-                              .foregroundStyle(Hacker.dim)
-                      }
-                      .padding(.horizontal, 18)
-                      .padding(.bottom, 20)
-                  }
-                  .onDisappear {
-                      if hunter.scanning { hunter.stop() }
-                  }
-              }
-
-              private var blips: [Blip] {
-                  hunter.devices.map { device in
-                      Blip(id: device.id,
-                           angle: Double(device.id.uuid.0) / 255 * 2 * Double.pi,
-                           distance: 0.12 + 0.83 * (1 - Double(device.strength) / 100))
-                  }
-              }
-
-              private func targetPanel(_ device: Device) -> some View {
-                  VStack(alignment: .leading, spacing: 8) {
-                      Text(verbatim: "الهدف: " + device.name).font(mono(14, .bold))
-                      Text(verbatim: "\(device.strength)%").font(mono(54, .black))
-                      ProgressView(value: Double(device.strength), total: 100)
-                          .tint(Hacker.green)
-                      Text(verbatim: device.proximity + "، تحرك ببطء وراقب الرقم").font(mono(12))
-                  }
-                  .foregroundStyle(Hacker.green)
-                  .panel()
-                  .onChange(of: device.strength) { value in
-                      buzz(value > 70 ? .heavy : .light)
-                  }
-              }
-
-              private func row(_ device: Device) -> some View {
-                  Button {
-                      hunter.targetID = device.id
-                      buzz(.medium)
-                  } label: {
-                      HStack {
-                          VStack(alignment: .leading, spacing: 4) {
-                              Text(verbatim: device.name).font(mono(15, .bold))
-                              Text(verbatim: device.proximity).font(mono(12))
-                          }
-                          Spacer()
-                          Text(verbatim: "\(device.strength)%").font(mono(18, .bold))
-                      }
-                      .foregroundStyle(Hacker.green)
-                      .panel()
-                  }
-              }
-          }
-
-          // MARK: - Privacy
-
-          struct PhotoReport: @unchecked Sendable {
-              var total = 0
-              var located = 0
-              var points: [CLLocationCoordinate2D] = []
-              var oldest: Date?
-          }
-
-          struct ContactReport {
-              var total = 0
-              var phones = 0
-              var emails = 0
-              var birthdays = 0
-          }
-
-          struct CalendarReport {
-              var past = 0
-              var upcoming = 0
-          }
-
-          enum Inspector {
-              static func photos() -> PhotoReport {
-                  var report = PhotoReport()
-                  var all: [CLLocationCoordinate2D] = []
-                  let assets = PHAsset.fetchAssets(with: .image, options: nil)
-                  report.total = assets.count
-                  for index in 0..<assets.count {
-                      let asset = assets.object(at: index)
-                      if let place = asset.location { all.append(place.coordinate) }
-                      if let date = asset.creationDate, date < (report.oldest ?? Date.distantFuture) {
-                          report.oldest = date
-                      }
-                  }
-                  report.located = all.count
-                  let step = max(1, all.count / 300)
-                  report.points = stride(from: 0, to: all.count, by: step).map { all[$0] }
-                  return report
-              }
-
-              static func contacts() throws -> ContactReport {
-                  var report = ContactReport()
-                  let keys: [CNKeyDescriptor] = [
-                      CNContactPhoneNumbersKey as CNKeyDescriptor,
-                      CNContactEmailAddressesKey as CNKeyDescriptor,
-                      CNContactBirthdayKey as CNKeyDescriptor
+          enum Engine {
+              static func features(of image: CGImage) throws -> Features {
+                  let regions: [CGRect] = [
+                      CGRect(x: 0, y: 0, width: 1, height: 1),
+                      CGRect(x: 0, y: 0, width: 0.5, height: 0.5),
+                      CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5),
+                      CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5),
+                      CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
                   ]
-                  let request = CNContactFetchRequest(keysToFetch: keys)
-                  try CNContactStore().enumerateContacts(with: request) { contact, _ in
-                      report.total += 1
-                      if !contact.phoneNumbers.isEmpty { report.phones += 1 }
-                      if !contact.emailAddresses.isEmpty { report.emails += 1 }
-                      if contact.birthday != nil { report.birthdays += 1 }
+                  var vector: [Float] = []
+                  for (index, region) in regions.enumerated() {
+                      let weight: Float = index == 0 ? 0.5 : 0.125
+                      let part = try neuralPrint(of: image, region: region)
+                      let length = sqrt(vDSP.dot(part, part))
+                      let scale: Float = length > 0 ? sqrt(weight) / length : 0
+                      vector.append(contentsOf: part.map { $0 * scale })
                   }
-                  return report
+                  return Features(vector: vector, words: try readWords(in: image))
               }
 
-              static func events(_ store: EKEventStore) -> CalendarReport {
-                  let now = Date()
-                  let year: TimeInterval = 365 * 24 * 3600
-                  let past = store.predicateForEvents(withStart: now.addingTimeInterval(-year),
-                                                      end: now, calendars: nil)
-                  let next = store.predicateForEvents(withStart: now,
-                                                      end: now.addingTimeInterval(year), calendars: nil)
-                  return CalendarReport(past: store.events(matching: past).count,
-                                        upcoming: store.events(matching: next).count)
+              private static func neuralPrint(of image: CGImage, region: CGRect) throws -> [Float] {
+                  let request = VNGenerateImageFeaturePrintRequest()
+                  request.imageCropAndScaleOption = .scaleFill
+                  request.regionOfInterest = region
+                  try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                  guard let result = request.results?.first as? VNFeaturePrintObservation else {
+                      throw EngineError.noResult
+                  }
+                  if result.elementType == .double {
+                      return result.data.withUnsafeBytes { raw -> [Float] in
+                          raw.bindMemory(to: Double.self).map { Float($0) }
+                      }
+                  }
+                  return result.data.withUnsafeBytes { raw -> [Float] in
+                      Array(raw.bindMemory(to: Float.self))
+                  }
+              }
+
+              private static func readWords(in image: CGImage) throws -> [String] {
+                  let request = VNRecognizeTextRequest()
+                  request.recognitionLevel = .accurate
+                  request.usesLanguageCorrection = false
+                  request.automaticallyDetectsLanguage = true
+                  try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                  let found = request.results ?? []
+                  let lines = found.compactMap { $0.topCandidates(1).first?.string }
+                  let parts = lines.joined(separator: " ").lowercased()
+                      .components(separatedBy: CharacterSet.letters.inverted)
+                  return Array(Set(parts.filter { $0.count >= 2 })).sorted()
+              }
+
+              static func similarity(_ query: Features, _ sample: Sample) -> Float {
+                  guard query.vector.count == sample.vector.count else { return 0 }
+                  let visual = max(0, vDSP.dot(query.vector, sample.vector))
+                  let first = Set(query.words)
+                  let second = Set(sample.words)
+                  guard first.count >= 3, second.count >= 3 else { return visual }
+                  let shared = Float(first.intersection(second).count)
+                  let text = shared / Float(first.union(second).count)
+                  return 0.8 * visual + 0.2 * text
+              }
+
+              static func classify(_ query: Features, samples: [Sample], threshold: Float) -> Verdict {
+                  var grouped: [String: [Float]] = [:]
+                  for sample in samples {
+                      grouped[sample.label, default: []].append(similarity(query, sample))
+                  }
+                  var scores: [Score] = []
+                  for (label, values) in grouped {
+                      let top = values.sorted(by: >).prefix(3)
+                      scores.append(Score(label: label, value: top.reduce(0, +) / Float(top.count)))
+                  }
+                  scores.sort { $0.value > $1.value }
+                  var confident = false
+                  if let best = scores.first, best.value >= threshold {
+                      confident = scores.count < 2 || best.value - scores[1].value >= 0.02
+                  }
+                  return Verdict(scores: Array(scores.prefix(3)), confident: confident)
+              }
+
+              static func evaluate(_ samples: [Sample], threshold: Float) -> String {
+                  var folds: [UUID: Int] = [:]
+                  let grouped = Dictionary(grouping: samples, by: { $0.label })
+                  for (_, list) in grouped where list.count >= 4 {
+                      let ordered = list.sorted { $0.date < $1.date }
+                      for (index, sample) in ordered.enumerated() {
+                          folds[sample.id] = index * 4 / ordered.count
+                      }
+                  }
+                  let tests = samples.filter { folds[$0.id] != nil }
+                  guard !tests.isEmpty else { return "أضف 4 أمثلة على الأقل لكل واجهة" }
+                  var right = 0
+                  var wrong = 0
+                  var unsure = 0
+                  for index in stride(from: 0, to: tests.count, by: max(1, tests.count / 200)) {
+                      let test = tests[index]
+                      let others = samples.filter { folds[$0.id] != folds[test.id] }
+                      let query = Features(vector: test.vector, words: test.words)
+                      let verdict = classify(query, samples: others, threshold: threshold)
+                      if !verdict.confident {
+                          unsure += 1
+                      } else if verdict.title == test.label {
+                          right += 1
+                      } else {
+                          wrong += 1
+                      }
+                  }
+                  let total = right + wrong + unsure
+                  let percent = right * 100 / total
+                  return "المفحوص: \(total)\nصحيح: \(right) (\(percent)%)\nغير متأكد: \(unsure)\nخطأ: \(wrong)"
               }
           }
 
-          @MainActor
-          final class PrivacyModel: ObservableObject {
-              @Published var photos: PhotoReport?
-              @Published var contacts: ContactReport?
-              @Published var events: CalendarReport?
-              @Published var denied: String?
+          extension UIImage {
+              func shrunk(to maxSide: CGFloat) -> UIImage {
+                  let longest = max(size.width, size.height, 1)
+                  let ratio = min(1, maxSide / longest)
+                  let target = CGSize(width: size.width * ratio, height: size.height * ratio)
+                  let format = UIGraphicsImageRendererFormat()
+                  format.scale = 1
+                  return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+                      self.draw(in: CGRect(origin: .zero, size: target))
+                  }
+              }
+          }
 
-              func scanPhotos() async {
-                  let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-                  guard status == .authorized || status == .limited else {
-                      denied = "الصور"
+          func process(_ image: UIImage) async -> Processed? {
+              await Task.detached(priority: .userInitiated) { () -> Processed? in
+                  let small = image.shrunk(to: 1280)
+                  guard let cg = small.cgImage,
+                        let features = try? Engine.features(of: cg) else { return nil }
+                  return Processed(image: small, features: features)
+              }.value
+          }
+
+          func androidLabel(_ data: Data) -> String? {
+              let bytes = [UInt8](data.prefix(300))
+              guard bytes.count > 14,
+                    bytes[0] == 0x46, bytes[1] == 0x46, bytes[2] == 0x53, bytes[3] == 0x53 else { return nil }
+              let length = Int(bytes[12]) * 256 + Int(bytes[13])
+              guard length > 0, bytes.count >= 14 + length else { return nil }
+              return String(bytes: bytes[14..<(14 + length)], encoding: .utf8)
+          }
+
+          struct Movie: Transferable {
+              let url: URL
+
+              static var transferRepresentation: some TransferRepresentation {
+                  FileRepresentation(contentType: .movie) { movie in
+                      SentTransferredFile(movie.url)
+                  } importing: { received in
+                      let name = UUID().uuidString + "." + received.file.pathExtension
+                      let copy = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                      try FileManager.default.copyItem(at: received.file, to: copy)
+                      return Movie(url: copy)
+                  }
+              }
+          }
+
+          // MARK: - Storage
+
+          @MainActor
+          final class Store: ObservableObject {
+              @Published var samples: [Sample] = []
+              private let folder: URL
+
+              init() {
+                  let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                  folder = documents.appendingPathComponent("samples", isDirectory: true)
+                  try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                  load()
+              }
+
+              var labels: [String] {
+                  Array(Set(samples.map { $0.label })).sorted()
+              }
+
+              var allLabels: [String] {
+                  var result = defaultLabels
+                  for label in labels where !result.contains(label) {
+                      result.append(label)
+                  }
+                  return result
+              }
+
+              func count(_ label: String) -> Int {
+                  samples.filter { $0.label == label }.count
+              }
+
+              func imageURL(_ id: UUID) -> URL {
+                  folder.appendingPathComponent(id.uuidString + ".jpg")
+              }
+
+              private func dataURL(_ id: UUID) -> URL {
+                  folder.appendingPathComponent(id.uuidString + ".bin")
+              }
+
+              private func load() {
+                  let files = (try? FileManager.default.contentsOfDirectory(
+                      at: folder, includingPropertiesForKeys: nil)) ?? []
+                  var loaded: [Sample] = []
+                  for url in files where url.pathExtension == "bin" {
+                      if let data = try? Data(contentsOf: url),
+                         let sample = try? PropertyListDecoder().decode(Sample.self, from: data) {
+                          loaded.append(sample)
+                      }
+                  }
+                  samples = loaded.sorted { $0.date < $1.date }
+              }
+
+              func add(label: String, features: Features, jpeg: Data,
+                       id: UUID = UUID(), date: Date = Date()) {
+                  let sample = Sample(id: id, label: label, date: date,
+                                      vector: features.vector, words: features.words)
+                  let encoder = PropertyListEncoder()
+                  encoder.outputFormat = .binary
+                  do {
+                      try jpeg.write(to: imageURL(id))
+                      try encoder.encode(sample).write(to: dataURL(id))
+                      samples.append(sample)
+                  } catch {
+                      try? FileManager.default.removeItem(at: imageURL(id))
+                  }
+              }
+
+              func delete(_ sample: Sample) {
+                  try? FileManager.default.removeItem(at: imageURL(sample.id))
+                  try? FileManager.default.removeItem(at: dataURL(sample.id))
+                  samples.removeAll { $0.id == sample.id }
+              }
+
+              func makeBackup() -> URL? {
+                  var items: [BackupItem] = []
+                  for sample in samples {
+                      if let jpeg = try? Data(contentsOf: imageURL(sample.id)) {
+                          items.append(BackupItem(sample: sample, jpeg: jpeg))
+                      }
+                  }
+                  let encoder = PropertyListEncoder()
+                  encoder.outputFormat = .binary
+                  let url = FileManager.default.temporaryDirectory
+                      .appendingPathComponent("screens-backup.plist")
+                  do {
+                      try encoder.encode(items).write(to: url)
+                      return url
+                  } catch {
+                      return nil
+                  }
+              }
+
+              func restore(_ url: URL) -> Int {
+                  let access = url.startAccessingSecurityScopedResource()
+                  defer { if access { url.stopAccessingSecurityScopedResource() } }
+                  guard let data = try? Data(contentsOf: url),
+                        let items = try? PropertyListDecoder().decode([BackupItem].self, from: data)
+                  else { return 0 }
+                  var added = 0
+                  for item in items {
+                      if samples.contains(where: { $0.id == item.sample.id }) { continue }
+                      add(label: item.sample.label,
+                          features: Features(vector: item.sample.vector, words: item.sample.words),
+                          jpeg: item.jpeg, id: item.sample.id, date: item.sample.date)
+                      added += 1
+                  }
+                  return added
+              }
+          }
+
+          // MARK: - Work
+
+          @MainActor
+          final class Worker: ObservableObject {
+              @Published var busy = false
+              @Published var progress: Double = 0
+              @Published var message = ""
+              @Published var image: UIImage?
+              @Published var features: Features?
+              @Published var verdict: Verdict?
+              @Published var timeline: [Segment] = []
+              private var cancelled = false
+
+              func cancel() {
+                  cancelled = true
+              }
+
+              private func begin(_ text: String) {
+                  busy = true
+                  progress = 0
+                  cancelled = false
+                  message = text
+              }
+
+              private func clearResults() {
+                  image = nil
+                  features = nil
+                  verdict = nil
+                  timeline = []
+              }
+
+              @discardableResult
+              func save(_ result: Processed, label: String, store: Store) -> Bool {
+                  guard let jpeg = result.image.shrunk(to: 640).jpegData(compressionQuality: 0.8)
+                  else { return false }
+                  store.add(label: label, features: result.features, jpeg: jpeg)
+                  return true
+              }
+
+              func recognize(_ item: PhotosPickerItem, store: Store, threshold: Float) async {
+                  clearResults()
+                  begin("جاري التحليل...")
+                  defer { busy = false }
+                  guard let data = try? await item.loadTransferable(type: Data.self),
+                        let picture = UIImage(data: data),
+                        let result = await process(picture) else {
+                      message = "تعذر قراءة الصورة"
                       return
                   }
-                  photos = await Task.detached { Inspector.photos() }.value
+                  image = result.image
+                  features = result.features
+                  verdict = Engine.classify(result.features, samples: store.samples, threshold: threshold)
+                  message = ""
               }
 
-              func scanContacts() async {
+              private func eachFrame(_ item: PhotosPickerItem,
+                                     body: (Double, Double, Processed) -> Void) async {
+                  begin("جاري قراءة الفيديو...")
+                  defer { busy = false }
+                  guard let movie = try? await item.loadTransferable(type: Movie.self) else {
+                      message = "تعذر قراءة الفيديو"
+                      return
+                  }
+                  defer { try? FileManager.default.removeItem(at: movie.url) }
                   do {
-                      let granted = try await CNContactStore().requestAccess(for: .contacts)
-                      guard granted else {
-                          denied = "جهات الاتصال"
-                          return
+                      let asset = AVURLAsset(url: movie.url)
+                      let duration = try await asset.load(.duration).seconds
+                      let generator = AVAssetImageGenerator(asset: asset)
+                      generator.appliesPreferredTrackTransform = true
+                      generator.maximumSize = CGSize(width: 1280, height: 1280)
+                      let step = max(1.0, duration / 300)
+                      var time = 0.0
+                      while time < duration && !cancelled {
+                          let moment = CMTime(seconds: time, preferredTimescale: 600)
+                          if let frame = try? await generator.image(at: moment).image,
+                             let result = await process(UIImage(cgImage: frame)) {
+                              body(time, step, result)
+                          }
+                          progress = min(1, (time + step) / duration)
+                          time += step
                       }
-                      contacts = try await Task.detached { try Inspector.contacts() }.value
+                      message = cancelled ? "تم الإيقاف" : "اكتمل التحليل"
                   } catch {
-                      denied = "جهات الاتصال"
+                      message = "خطأ: \(error.localizedDescription)"
                   }
               }
 
-              func scanCalendar() async {
-                  let store = EKEventStore()
-                  do {
-                      let granted: Bool
-                      if #available(iOS 17.0, *) {
-                          granted = try await store.requestFullAccessToEvents()
+              func analyze(video item: PhotosPickerItem, store: Store, threshold: Float) async {
+                  clearResults()
+                  await eachFrame(item) { second, step, result in
+                      let found = Engine.classify(result.features, samples: store.samples,
+                                                  threshold: threshold)
+                      let label = found.title
+                      if let last = self.timeline.last, last.label == label {
+                          self.timeline[self.timeline.count - 1].end = second + step
                       } else {
-                          granted = try await store.requestAccess(to: .event)
+                          self.timeline.append(Segment(label: label, start: second, end: second + step,
+                                                       thumbnail: result.image.shrunk(to: 240)))
                       }
-                      guard granted else {
-                          denied = "التقويم"
-                          return
-                      }
-                      events = Inspector.events(store)
-                  } catch {
-                      denied = "التقويم"
                   }
+              }
+
+              func teach(images items: [PhotosPickerItem], label: String, store: Store) async {
+                  begin("جاري الحفظ...")
+                  defer { busy = false }
+                  var added = 0
+                  for (index, item) in items.enumerated() {
+                      if cancelled { break }
+                      if let data = try? await item.loadTransferable(type: Data.self),
+                         let picture = UIImage(data: data),
+                         let result = await process(picture) {
+                          if save(result, label: label, store: store) { added += 1 }
+                      }
+                      progress = Double(index + 1) / Double(items.count)
+                  }
+                  message = "أضيف \(added) مثال إلى \(label)"
+              }
+
+              func teach(video item: PhotosPickerItem, label: String, store: Store) async {
+                  var recent: [Sample] = []
+                  var added = 0
+                  await eachFrame(item) { _, _, result in
+                      let duplicate = recent.contains { Engine.similarity(result.features, $0) > 0.97 }
+                      if duplicate { return }
+                      if self.save(result, label: label, store: store) {
+                          added += 1
+                          if let last = store.samples.last { recent.append(last) }
+                          if recent.count > 8 { recent.removeFirst() }
+                      }
+                  }
+                  message = "أضيف \(added) مثال إلى \(label)"
+              }
+
+              func importAndroid(_ urls: [URL], store: Store) async {
+                  begin("جاري استيراد أمثلة الأندرويد...")
+                  defer { busy = false }
+                  var names: [String: String] = [:]
+                  var pictures: [String: Data] = [:]
+                  for url in urls {
+                      let access = url.startAccessingSecurityScopedResource()
+                      if let data = try? Data(contentsOf: url) {
+                          let key = url.deletingPathExtension().lastPathComponent
+                          let kind = url.pathExtension.lowercased()
+                          if kind == "s" { names[key] = androidLabel(data) }
+                          if kind == "jpg" { pictures[key] = data }
+                      }
+                      if access { url.stopAccessingSecurityScopedResource() }
+                  }
+                  var added = 0
+                  var done = 0
+                  for (key, label) in names {
+                      if cancelled { break }
+                      if let data = pictures[key],
+                         let picture = UIImage(data: data),
+                         let result = await process(picture) {
+                          if save(result, label: label, store: store) { added += 1 }
+                      }
+                      done += 1
+                      progress = Double(done) / Double(names.count)
+                  }
+                  message = "استورد \(added) مثال"
               }
           }
 
-          struct PlacesMap: UIViewRepresentable {
-              let points: [CLLocationCoordinate2D]
+          // MARK: - Components
 
-              func makeUIView(context: Context) -> MKMapView {
-                  let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 320, height: 220))
-                  map.overrideUserInterfaceStyle = .dark
-                  return map
-              }
-
-              func updateUIView(_ map: MKMapView, context: Context) {
-                  guard map.annotations.count != points.count else { return }
-                  map.removeAnnotations(map.annotations)
-                  let pins: [MKPointAnnotation] = points.map { point in
-                      let pin = MKPointAnnotation()
-                      pin.coordinate = point
-                      return pin
-                  }
-                  map.showAnnotations(pins, animated: false)
+          extension View {
+              func card() -> some View {
+                  self
+                      .padding(16)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .background(Color.white.opacity(0.07),
+                                  in: RoundedRectangle(cornerRadius: 20, style: .continuous))
               }
           }
 
-          struct SecretPanel<Content: View>: View {
+          struct BigButton: View {
               let title: String
               let icon: String
-              let done: Bool
-              let action: () -> Void
+
+              var body: some View {
+                  Label(title, systemImage: icon)
+                      .font(.headline)
+                      .foregroundStyle(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 15)
+                      .background(Theme.gradient,
+                                  in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+              }
+          }
+
+          struct Screen<Content: View>: View {
+              let title: String
               @ViewBuilder var content: Content
 
               var body: some View {
-                  VStack(alignment: .leading, spacing: 10) {
-                      Label(title, systemImage: icon)
-                          .font(mono(15, .bold))
-                          .foregroundStyle(Hacker.green)
-                      if done {
-                          content
-                              .font(mono(13))
-                              .foregroundStyle(Hacker.green.opacity(0.85))
-                      } else {
-                          Button("اكشف") {
-                              buzz(.medium)
-                              action()
-                          }
-                          .buttonStyle(NeonButtonStyle())
-                      }
-                  }
-                  .panel()
-              }
-          }
-
-          struct PrivacyScreen: View {
-              @ObservedObject var model: PrivacyModel
-              @ObservedObject var hub: SensorHub
-
-              private var revealed: Int {
-                  var count = 0
-                  if model.photos != nil { count += 1 }
-                  if model.contacts != nil { count += 1 }
-                  if model.events != nil { count += 1 }
-                  if hub.latitude != nil { count += 1 }
-                  return count
-              }
-
-              var body: some View {
-                  ScrollView(showsIndicators: false) {
+                  ScrollView {
                       VStack(spacing: 14) {
-                          ScreenTitle(text: "كاشف أسرارك")
-                          exposure
-                          if model.denied != nil || hub.locationDenied {
-                              Button("إذن مرفوض، افتح الإعدادات") { openSettings() }
-                                  .buttonStyle(NeonButtonStyle())
-                          }
-                          photosPanel
-                          contactsPanel
-                          calendarPanel
-                          locationPanel
-                          Button("إدارة الأذونات") { openSettings() }
-                              .buttonStyle(NeonButtonStyle())
-                          Text("التحليل يتم على جهازك، والتطبيق لا يرفع بياناتك")
-                              .font(mono(11))
-                              .foregroundStyle(Hacker.dim)
+                          Text(title)
+                              .font(.system(size: 32, weight: .black, design: .rounded))
+                              .foregroundStyle(Theme.gradient)
+                              .frame(maxWidth: .infinity, alignment: .leading)
+                          content
                       }
-                      .padding(.horizontal, 18)
-                      .padding(.bottom, 20)
+                      .padding(18)
                   }
-                  .onDisappear { hub.stop() }
-              }
-
-              private var exposure: some View {
-                  HStack(spacing: 16) {
-                      ZStack {
-                          Circle().stroke(Hacker.green.opacity(0.15), lineWidth: 10)
-                          Circle()
-                              .trim(from: 0, to: CGFloat(revealed) / 4)
-                              .stroke(revealed > 2 ? Color.red : Hacker.green,
-                                      style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                              .rotationEffect(.degrees(-90))
-                          Text(verbatim: "\(revealed * 25)%")
-                              .font(mono(18, .bold))
-                              .foregroundStyle(Hacker.green)
-                      }
-                      .frame(width: 92, height: 92)
-                      VStack(alignment: .leading, spacing: 4) {
-                          Text("درجة الانكشاف")
-                              .font(mono(16, .bold))
-                              .foregroundStyle(Hacker.green)
-                          Text("ماذا يعرف أي تطبيق إذا سمحت له؟")
-                              .font(mono(12))
-                              .foregroundStyle(Hacker.dim)
-                      }
-                  }
-                  .animation(.spring(), value: revealed)
-                  .panel()
-              }
-
-              private var photosPanel: some View {
-                  SecretPanel(title: "صورك", icon: "photo.on.rectangle.angled",
-                              done: model.photos != nil,
-                              action: { Task { await model.scanPhotos() } }) {
-                      if let report = model.photos {
-                          VStack(alignment: .leading, spacing: 6) {
-                              Text(verbatim: "عدد الصور: \(report.total)")
-                              Text(verbatim: "صور تكشف مكانك: \(report.located)")
-                              if let oldest = report.oldest {
-                                  Text(verbatim: "أقدم صورة: "
-                                       + oldest.formatted(date: .abbreviated, time: .omitted))
-                              }
-                              if !report.points.isEmpty {
-                                  PlacesMap(points: report.points)
-                                      .frame(height: 220)
-                                      .clipShape(RoundedRectangle(cornerRadius: 12))
-                              }
-                          }
-                      }
-                  }
-              }
-
-              private var contactsPanel: some View {
-                  SecretPanel(title: "جهات الاتصال", icon: "person.2.fill",
-                              done: model.contacts != nil,
-                              action: { Task { await model.scanContacts() } }) {
-                      if let report = model.contacts {
-                          VStack(alignment: .leading, spacing: 6) {
-                              Text(verbatim: "عدد الأشخاص: \(report.total)")
-                              Text(verbatim: "لديهم أرقام: \(report.phones)")
-                              Text(verbatim: "لديهم بريد: \(report.emails)")
-                              Text(verbatim: "تواريخ ميلاد: \(report.birthdays)")
-                          }
-                      }
-                  }
-              }
-
-              private var calendarPanel: some View {
-                  SecretPanel(title: "التقويم", icon: "calendar",
-                              done: model.events != nil,
-                              action: { Task { await model.scanCalendar() } }) {
-                      if let report = model.events {
-                          VStack(alignment: .leading, spacing: 6) {
-                              Text(verbatim: "أحداث السنة الماضية: \(report.past)")
-                              Text(verbatim: "أحداث السنة القادمة: \(report.upcoming)")
-                          }
-                      }
-                  }
-              }
-
-              private var locationPanel: some View {
-                  SecretPanel(title: "موقعك الآن", icon: "location.fill",
-                              done: hub.latitude != nil,
-                              action: { hub.requestLocation() }) {
-                      if let lat = hub.latitude, let lon = hub.longitude {
-                          VStack(alignment: .leading, spacing: 6) {
-                              Text(verbatim: String(format: "%.5f , %.5f", lat, lon))
-                              PlacesMap(points: [CLLocationCoordinate2D(latitude: lat, longitude: lon)])
-                                  .frame(height: 180)
-                                  .clipShape(RoundedRectangle(cornerRadius: 12))
-                          }
-                      }
-                  }
+                  .background(Theme.background.ignoresSafeArea())
               }
           }
 
-          // MARK: - Boot
-
-          struct BootScreen: View {
-              let done: () -> Void
-              @State private var shown = 0
-              private let lines = ["> تهيئة النظام...",
-                                   "> تحميل وحدة الرادار...",
-                                   "> فحص الحساسات...",
-                                   "> تجهيز كاشف الأسرار...",
-                                   "> تم الدخول ✓"]
+          struct StatusPanel: View {
+              @ObservedObject var worker: Worker
 
               var body: some View {
-                  VStack(alignment: .leading, spacing: 12) {
-                      ForEach(0..<shown, id: \.self) { index in
-                          Text(verbatim: lines[index])
-                              .font(mono(18, .bold))
-                              .foregroundStyle(Hacker.green)
+                  if worker.busy {
+                      VStack(spacing: 10) {
+                          Text(worker.message)
+                          ProgressView(value: min(1, worker.progress)).tint(Theme.orange)
+                          Button("إيقاف") { worker.cancel() }
                       }
-                  }
-                  .padding(30)
-                  .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                  .background(Hacker.black.ignoresSafeArea())
-                  .task {
-                      while shown < lines.count {
-                          try? await Task.sleep(nanoseconds: 350_000_000)
-                          shown += 1
-                          buzz()
-                      }
-                      try? await Task.sleep(nanoseconds: 500_000_000)
-                      done()
+                      .card()
+                  } else if !worker.message.isEmpty {
+                      Text(worker.message).card()
                   }
               }
           }
 
-          // MARK: - Root
+          // MARK: - Screens
 
-          enum Page: CaseIterable {
-              case radar, bluetooth, secrets
+          struct RecognizeScreen: View {
+              @ObservedObject var store: Store
+              @ObservedObject var worker: Worker
+              @AppStorage("threshold") private var threshold = 0.70
+              @State private var photo: PhotosPickerItem?
+              @State private var video: PhotosPickerItem?
 
-              var title: String {
-                  switch self {
-                  case .radar: return "الرادار"
-                  case .bluetooth: return "البلوتوث"
-                  case .secrets: return "الأسرار"
+              var body: some View {
+                  Screen(title: "مميّز الواجهات") {
+                      if store.samples.isEmpty {
+                          Text("ابدأ من تبويب «تدريب»: أضف 3 أمثلة أو أكثر لكل واجهة")
+                              .card()
+                      }
+                      PhotosPicker(selection: $photo, matching: .images) {
+                          BigButton(title: "تعرّف على لقطة شاشة", icon: "viewfinder")
+                      }
+                      .disabled(worker.busy)
+                      PhotosPicker(selection: $video, matching: .videos) {
+                          BigButton(title: "حلّل تسجيل شاشة", icon: "film")
+                      }
+                      .disabled(worker.busy)
+                      StatusPanel(worker: worker)
+                      if let picture = worker.image, let found = worker.verdict {
+                          resultCard(picture, found)
+                      }
+                      ForEach(worker.timeline) { segment in
+                          row(segment)
+                      }
+                  }
+                  .onChange(of: photo) { item in
+                      guard let item else { return }
+                      photo = nil
+                      let limit = Float(threshold)
+                      Task { await worker.recognize(item, store: store, threshold: limit) }
+                  }
+                  .onChange(of: video) { item in
+                      guard let item else { return }
+                      video = nil
+                      let limit = Float(threshold)
+                      Task { await worker.analyze(video: item, store: store, threshold: limit) }
                   }
               }
 
-              var icon: String {
-                  switch self {
-                  case .radar: return "dot.radiowaves.left.and.right"
-                  case .bluetooth: return "antenna.radiowaves.left.and.right"
-                  case .secrets: return "eye.fill"
+              private func resultCard(_ picture: UIImage, _ found: Verdict) -> some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      Image(uiImage: picture)
+                          .resizable()
+                          .scaledToFit()
+                          .clipShape(RoundedRectangle(cornerRadius: 14))
+                      Text(found.title)
+                          .font(.system(size: 34, weight: .black, design: .rounded))
+                          .foregroundStyle(found.confident ? Color.green : Theme.orange)
+                      ForEach(found.scores) { score in
+                          VStack(alignment: .leading, spacing: 4) {
+                              Text(verbatim: "\(score.label): \(Int(score.value * 100))%")
+                              ProgressView(value: Double(min(1, max(0, score.value))))
+                                  .tint(Theme.orange)
+                          }
+                      }
+                      if let words = worker.features?.words, !words.isEmpty {
+                          Text(verbatim: "النص المقروء: " + words.prefix(25).joined(separator: "، "))
+                              .font(.caption)
+                              .foregroundStyle(.secondary)
+                      }
+                      teachMenu
+                  }
+                  .card()
+              }
+
+              private var teachMenu: some View {
+                  Menu {
+                      ForEach(store.allLabels, id: \.self) { label in
+                          Button(label) { teachCurrent(label) }
+                      }
+                  } label: {
+                      BigButton(title: "صحّح: علّمني هذه الواجهة", icon: "checkmark.seal.fill")
+                  }
+              }
+
+              private func teachCurrent(_ label: String) {
+                  guard let picture = worker.image, let features = worker.features else { return }
+                  let result = Processed(image: picture, features: features)
+                  if worker.save(result, label: label, store: store) {
+                      worker.message = "تم الحفظ في \(label)"
+                  }
+              }
+
+              private func row(_ segment: Segment) -> some View {
+                  HStack(spacing: 12) {
+                      Image(uiImage: segment.thumbnail)
+                          .resizable()
+                          .scaledToFit()
+                          .frame(width: 100, height: 60)
+                      VStack(alignment: .leading, spacing: 4) {
+                          Text(segment.label).font(.headline)
+                          Text(verbatim: clock(segment.start) + " - " + clock(segment.end))
+                              .font(.caption)
+                              .environment(\.layoutDirection, .leftToRight)
+                      }
+                  }
+                  .card()
+              }
+
+              private func clock(_ seconds: Double) -> String {
+                  String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+              }
+          }
+
+          struct TrainScreen: View {
+              @ObservedObject var store: Store
+              @ObservedObject var worker: Worker
+              @State private var label = "اللوبي"
+              @State private var custom = ""
+              @State private var photos: [PhotosPickerItem] = []
+              @State private var video: PhotosPickerItem?
+              @State private var importing = false
+
+              private var target: String {
+                  let name = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+                  return name.isEmpty ? label : name
+              }
+
+              var body: some View {
+                  Screen(title: "تدريب") {
+                      chooser
+                      PhotosPicker(selection: $photos, matching: .images) {
+                          BigButton(title: "أضف لقطات شاشة", icon: "photo.on.rectangle")
+                      }
+                      .disabled(worker.busy)
+                      PhotosPicker(selection: $video, matching: .videos) {
+                          BigButton(title: "تسجيل تلقائي من فيديو", icon: "record.circle")
+                      }
+                      .disabled(worker.busy)
+                      Button {
+                          importing = true
+                      } label: {
+                          BigButton(title: "استيراد أمثلة الأندرويد", icon: "square.and.arrow.down")
+                      }
+                      .disabled(worker.busy)
+                      Text("للأندرويد: فك ضغط النسخة الاحتياطية في تطبيق الملفات، ثم حدد كل ملفات s و jpg معاً")
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                      StatusPanel(worker: worker)
+                  }
+                  .onChange(of: photos) { items in
+                      guard !items.isEmpty else { return }
+                      let name = target
+                      photos = []
+                      Task { await worker.teach(images: items, label: name, store: store) }
+                  }
+                  .onChange(of: video) { item in
+                      guard let item else { return }
+                      let name = target
+                      video = nil
+                      Task { await worker.teach(video: item, label: name, store: store) }
+                  }
+                  .fileImporter(isPresented: $importing, allowedContentTypes: [.data],
+                                allowsMultipleSelection: true) { result in
+                      guard let urls = try? result.get() else { return }
+                      Task { await worker.importAndroid(urls, store: store) }
+                  }
+              }
+
+              private var chooser: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      Text("اختر الواجهة").font(.headline)
+                      Picker("الواجهة", selection: $label) {
+                          ForEach(store.allLabels, id: \.self) { name in
+                              Text(verbatim: "\(name) (\(store.count(name)))").tag(name)
+                          }
+                      }
+                      .pickerStyle(.menu)
+                      TextField("أو اكتب اسم واجهة جديدة", text: $custom)
+                          .textFieldStyle(.roundedBorder)
+                          .submitLabel(.done)
+                      Text(verbatim: "سيتم الحفظ في: " + target)
+                          .foregroundStyle(Theme.orange)
+                  }
+                  .card()
+              }
+          }
+
+          struct GalleryScreen: View {
+              @ObservedObject var store: Store
+              let label: String
+
+              private var items: [Sample] {
+                  store.samples.filter { $0.label == label }
+              }
+
+              var body: some View {
+                  ScrollView {
+                      LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], spacing: 10) {
+                          ForEach(items) { sample in
+                              thumbnail(sample)
+                          }
+                      }
+                      .padding()
+                  }
+                  .navigationTitle(label)
+              }
+
+              private func thumbnail(_ sample: Sample) -> some View {
+                  ZStack(alignment: .topTrailing) {
+                      if let picture = UIImage(contentsOfFile: store.imageURL(sample.id).path) {
+                          Image(uiImage: picture).resizable().scaledToFit()
+                      }
+                      Button {
+                          store.delete(sample)
+                      } label: {
+                          Image(systemName: "trash.circle.fill")
+                              .font(.title)
+                              .foregroundStyle(.white, Theme.red)
+                      }
+                  }
+                  .clipShape(RoundedRectangle(cornerRadius: 12))
+              }
+          }
+
+          struct LibraryScreen: View {
+              @ObservedObject var store: Store
+              @AppStorage("threshold") private var threshold = 0.70
+              @State private var report = ""
+              @State private var backup: URL?
+              @State private var restoring = false
+
+              var body: some View {
+                  NavigationStack {
+                      Screen(title: "الأمثلة") {
+                          ForEach(store.labels, id: \.self) { label in
+                              labelRow(label)
+                          }
+                          settings
+                      }
+                  }
+                  .fileImporter(isPresented: $restoring, allowedContentTypes: [.data]) { result in
+                      if let url = try? result.get() {
+                          report = "استرجع \(store.restore(url)) مثال"
+                      }
+                  }
+              }
+
+              private func labelRow(_ label: String) -> some View {
+                  NavigationLink {
+                      GalleryScreen(store: store, label: label)
+                  } label: {
+                      HStack {
+                          Text(label).font(.headline)
+                          Spacer()
+                          Text(verbatim: "\(store.count(label))")
+                          Image(systemName: "chevron.left")
+                      }
+                      .foregroundStyle(.white)
+                      .card()
+                  }
+              }
+
+              private var settings: some View {
+                  VStack(spacing: 14) {
+                      Text(verbatim: "الصرامة: \(Int(threshold * 100))%")
+                      Slider(value: $threshold, in: 0.5...0.95)
+                          .tint(Theme.orange)
+                      Button {
+                          check()
+                      } label: {
+                          BigButton(title: "فحص الدقة", icon: "gauge")
+                      }
+                      if !report.isEmpty {
+                          Text(report).card()
+                      }
+                      Button {
+                          backup = store.makeBackup()
+                      } label: {
+                          BigButton(title: "تجهيز نسخة احتياطية", icon: "externaldrive")
+                      }
+                      if let file = backup {
+                          ShareLink(item: file) {
+                              BigButton(title: "حفظ ملف النسخة", icon: "square.and.arrow.up")
+                          }
+                      }
+                      Button {
+                          restoring = true
+                      } label: {
+                          BigButton(title: "استرجاع نسخة", icon: "arrow.counterclockwise")
+                      }
+                  }
+                  .card()
+              }
+
+              private func check() {
+                  report = "جاري الفحص..."
+                  let data = store.samples
+                  let limit = Float(threshold)
+                  Task {
+                      report = await Task.detached { Engine.evaluate(data, threshold: limit) }.value
                   }
               }
           }
 
           struct RootView: View {
-              @State private var booted = false
-              @State private var page: Page = .radar
-              @StateObject private var hub = SensorHub()
-              @StateObject private var hunter = BluetoothHunter()
-              @StateObject private var privacy = PrivacyModel()
+              @StateObject private var store = Store()
+              @StateObject private var worker = Worker()
 
               var body: some View {
-                  ZStack {
-                      if booted {
-                          console
-                      } else {
-                          BootScreen { withAnimation(.easeInOut) { booted = true } }
-                      }
+                  TabView {
+                      RecognizeScreen(store: store, worker: worker)
+                          .tabItem { Label("تعرّف", systemImage: "viewfinder") }
+                      TrainScreen(store: store, worker: worker)
+                          .tabItem { Label("تدريب", systemImage: "brain.head.profile") }
+                      LibraryScreen(store: store)
+                          .tabItem { Label("الأمثلة", systemImage: "square.grid.2x2.fill") }
                   }
-              }
-
-              private var console: some View {
-                  ZStack {
-                      GridBackground()
-                      switch page {
-                      case .radar: SensorScreen(hub: hub)
-                      case .bluetooth: BluetoothScreen(hunter: hunter)
-                      case .secrets: PrivacyScreen(model: privacy, hub: hub)
-                      }
-                  }
-                  .safeAreaInset(edge: .bottom) { tabBar }
-              }
-
-              private var tabBar: some View {
-                  let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-                  return HStack(spacing: 8) {
-                      ForEach(Page.allCases, id: \.self) { item in
-                          tabButton(item)
-                      }
-                  }
-                  .padding(8)
-                  .background(Hacker.black.opacity(0.95), in: shape)
-                  .overlay(shape.stroke(Hacker.green.opacity(0.4), lineWidth: 1)
-                      .allowsHitTesting(false))
-                  .padding(.horizontal, 18)
-                  .padding(.bottom, 6)
-              }
-
-              private func tabButton(_ item: Page) -> some View {
-                  let selected = page == item
-                  return Button {
-                      page = item
-                      buzz(.medium)
-                  } label: {
-                      VStack(spacing: 4) {
-                          Image(systemName: item.icon).font(.system(size: 20, weight: .bold))
-                          Text(item.title).font(mono(11, .bold))
-                      }
-                      .foregroundStyle(selected ? Hacker.black : Hacker.green)
-                      .frame(maxWidth: .infinity)
-                      .padding(.vertical, 10)
-                      .background(selected ? Hacker.green : Color.clear,
-                                  in: RoundedRectangle(cornerRadius: 12))
-                  }
+                  .tint(Theme.orange)
               }
           }
           EOF
 
       - name: Compile
         run: |
-          mkdir -p Payload/ops.app
+          mkdir -p Payload/screens.app
           xcrun --sdk iphoneos swiftc \
             -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
             -target arm64-apple-ios16.0 \
             -swift-version 5 \
             -parse-as-library -O \
-            App.swift -o Payload/ops.app/ops
+            -Xfrontend -enable-cross-import-overlays \
+            App.swift -o Payload/screens.app/screens
 
       - name: Draw app icon
         run: |
           python3 - <<'PY'
           import math, struct, zlib
 
-          GREEN = (0, 255, 140)
-          WHITE = (215, 255, 232)
+          WHITE = (255, 255, 255)
 
           def clamp(v):
               return max(0.0, min(1.0, v))
@@ -1052,26 +937,20 @@ jobs:
               t = clamp(t)
               return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
+          def segment(x, y, x1, y1, x2, y2):
+              dx, dy = x2 - x1, y2 - y1
+              t = clamp(((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy))
+              return math.hypot(x - x1 - t * dx, y - y1 - t * dy)
+
           def pixel(x, y, px):
+              c = mix((255, 150, 30), (200, 28, 75), (x + y) / 4 + 0.5)
+              ax, ay = abs(x), abs(y)
+              corner = min(segment(ax, ay, 0.62, 0.30, 0.62, 0.62),
+                           segment(ax, ay, 0.30, 0.62, 0.62, 0.62))
+              c = mix(c, WHITE, (0.055 - corner) / px + 0.5)
               r = math.hypot(x, y)
-              c = mix((6, 48, 32), (2, 6, 9), r / 1.15)
-              up = -y
-              if r < 0.78:
-                  trail = (math.degrees(math.atan2(up, x)) - 50) % 360
-                  if trail < 110:
-                      c = mix(c, GREEN, 0.6 * (1 - trail / 110))
-                  c = mix(c, GREEN, 0.3 * clamp((0.006 - min(abs(x), abs(y))) / px + 0.5))
-              for ring in (0.27, 0.52, 0.78):
-                  c = mix(c, GREEN, 0.8 * clamp((0.012 - abs(r - ring)) / px + 0.5))
-              bx, by = math.cos(math.radians(50)), math.sin(math.radians(50))
-              along = max(0.0, min(0.78, x * bx + up * by))
-              beam = math.hypot(x - bx * along, up - by * along)
-              c = mix(c, WHITE, clamp((0.012 - beam) / px + 0.5))
-              for dx, dy, size in ((0.36, -0.20, 0.07), (-0.40, -0.18, 0.045), (-0.12, 0.50, 0.055)):
-                  d = math.hypot(x - dx, y - dy)
-                  c = mix(c, GREEN, 0.6 * math.exp(-(d / (size * 2)) ** 2))
-                  c = mix(c, WHITE, clamp((size - d) / px + 0.5))
-              return mix(c, WHITE, clamp((0.055 - r) / px + 0.5))
+              c = mix(c, WHITE, (0.045 - abs(r - 0.27)) / px + 0.5)
+              return mix(c, WHITE, (0.11 - r) / px + 0.5)
 
           def chunk(tag, data):
               crc = zlib.crc32(tag + data) & 0xffffffff
@@ -1094,20 +973,20 @@ jobs:
 
           for name, size in (('29x29@2x', 58), ('29x29@3x', 87), ('40x40@2x', 80),
                              ('40x40@3x', 120), ('60x60@2x', 120), ('60x60@3x', 180)):
-              write_png('Payload/ops.app/AppIcon' + name + '.png', size)
+              write_png('Payload/screens.app/AppIcon' + name + '.png', size)
           PY
 
       - name: Add Info.plist
         run: |
-          cat > Payload/ops.app/Info.plist <<'EOF'
+          cat > Payload/screens.app/Info.plist <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-              <key>CFBundleExecutable</key><string>ops</string>
-              <key>CFBundleIdentifier</key><string>com.example.ops</string>
-              <key>CFBundleName</key><string>ops</string>
-              <key>CFBundleDisplayName</key><string>العمليات</string>
+              <key>CFBundleExecutable</key><string>screens</string>
+              <key>CFBundleIdentifier</key><string>com.example.screens</string>
+              <key>CFBundleName</key><string>screens</string>
+              <key>CFBundleDisplayName</key><string>مميّز الشاشة</string>
               <key>CFBundlePackageType</key><string>APPL</string>
               <key>CFBundleShortVersionString</key><string>1.0</string>
               <key>CFBundleVersion</key><string>1</string>
@@ -1132,31 +1011,15 @@ jobs:
                       </array>
                   </dict>
               </dict>
-              <key>NSLocationWhenInUseUsageDescription</key>
-              <string>لعرض موقعك وسرعتك واتجاهك على الرادار</string>
-              <key>NSMotionUsageDescription</key>
-              <string>لقراءة الضغط الجوي وحساسات الحركة</string>
-              <key>NSMicrophoneUsageDescription</key>
-              <string>لقياس مستوى الصوت فقط دون حفظ أي تسجيل</string>
-              <key>NSBluetoothAlwaysUsageDescription</key>
-              <string>للبحث عن أجهزة البلوتوث القريبة</string>
-              <key>NSPhotoLibraryUsageDescription</key>
-              <string>لإظهار ما تكشفه صورك عنك على جهازك فقط</string>
-              <key>NSContactsUsageDescription</key>
-              <string>لعد جهات الاتصال وإظهار ما يمكن للتطبيقات معرفته</string>
-              <key>NSCalendarsUsageDescription</key>
-              <string>لعد أحداث التقويم على جهازك</string>
-              <key>NSCalendarsFullAccessUsageDescription</key>
-              <string>لعد أحداث التقويم على جهازك</string>
           </dict>
           </plist>
           EOF
 
       - name: Package IPA
-        run: zip -qr ops.ipa Payload
+        run: zip -qr screens.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: ops-ipa
-          path: ops.ipa
+          name: screens-ipa
+          path: screens.ipa
