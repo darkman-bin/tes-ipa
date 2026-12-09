@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Write app code
         run: |
@@ -44,12 +44,16 @@ jobs:
                   return fallback
               }
 
+              private static let systemIsArabic: Bool = {
+                  let first = Locale.preferredLanguages.first ?? "en"
+                  return first.hasPrefix("ar")
+              }()
+
               static var isArabic: Bool {
                   let choice = string("lang", "auto")
                   if choice == "ar" { return true }
                   if choice == "en" { return false }
-                  let first = Locale.preferredLanguages.first ?? "en"
-                  return first.hasPrefix("ar")
+                  return systemIsArabic
               }
 
               static var timeout: Double {
@@ -133,24 +137,36 @@ jobs:
 
           @MainActor
           enum Haptics {
+              private static let impact = UIImpactFeedbackGenerator(style: .light)
+              private static let selection = UISelectionFeedbackGenerator()
+              private static let notification = UINotificationFeedbackGenerator()
+
               private static var enabled: Bool {
                   return Prefs.bool("haptics", true)
               }
 
               static func tap() {
-                  if enabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                  if !enabled { return }
+                  impact.impactOccurred()
+                  impact.prepare()
               }
 
               static func select() {
-                  if enabled { UISelectionFeedbackGenerator().selectionChanged() }
+                  if !enabled { return }
+                  selection.selectionChanged()
+                  selection.prepare()
               }
 
               static func success() {
-                  if enabled { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                  if !enabled { return }
+                  notification.notificationOccurred(.success)
+                  notification.prepare()
               }
 
               static func error() {
-                  if enabled { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+                  if !enabled { return }
+                  notification.notificationOccurred(.error)
+                  notification.prepare()
               }
           }
 
@@ -160,18 +176,36 @@ jobs:
               let radius: CGFloat
               @Environment(\.colorScheme) private var scheme
 
+              private var edge: LinearGradient {
+                  if scheme == .dark {
+                      return LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.05)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                  }
+                  return LinearGradient(colors: [Color.white.opacity(0.95), Color.black.opacity(0.10)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing)
+              }
+
+              private var flatFill: LinearGradient {
+                  if scheme == .dark {
+                      return LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.05)],
+                                            startPoint: .top, endPoint: .bottom)
+                  }
+                  return LinearGradient(colors: [Color.white.opacity(0.88), Color.white.opacity(0.62)],
+                                        startPoint: .top, endPoint: .bottom)
+              }
+
+              @ViewBuilder
               func body(content: Content) -> some View {
                   let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-                  let dark = scheme == .dark
-                  let topEdge: Double = dark ? 0.35 : 0.9
-                  let bottomEdge: Double = dark ? 0.05 : 0.25
-                  let edge = LinearGradient(colors: [Color.white.opacity(topEdge), Color.white.opacity(bottomEdge)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                  let shadow: Double = dark ? 0.25 : 0.08
-                  return content
-                      .background(.ultraThinMaterial, in: shape)
-                      .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
-                      .shadow(color: Color.black.opacity(shadow), radius: 14, y: 6)
+                  if Prefs.bool("glassFull", false) {
+                      content
+                          .background(.ultraThinMaterial, in: shape)
+                          .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
+                  } else {
+                      content
+                          .background(shape.fill(flatFill))
+                          .overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
+                  }
               }
           }
 
@@ -203,9 +237,7 @@ jobs:
           struct BackgroundView: View {
               @AppStorage("accent") private var accent = 0
               @AppStorage("bg") private var style = "aurora"
-              @AppStorage("anim") private var animate = true
               @Environment(\.colorScheme) private var scheme
-              @State private var move = false
 
               private var base: Color {
                   if scheme == .dark { return Color(red: 0.04, green: 0.04, blue: 0.09) }
@@ -215,45 +247,26 @@ jobs:
               var body: some View {
                   ZStack {
                       base
-                      if style == "aurora" { blobs }
+                      if style == "aurora" { glow }
                       if style == "gradient" { sweep }
                   }
                   .ignoresSafeArea()
-                  .onAppear { startMotion() }
-                  .onChange(of: animate) { value in
-                      if value {
-                          startMotion()
-                      } else {
-                          withAnimation(.easeInOut(duration: 0.6)) { move = false }
-                      }
-                  }
               }
 
-              private func startMotion() {
-                  if animate {
-                      withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) { move = true }
-                  }
-              }
-
-              private var blobs: some View {
-                  let first = Palette.color(accent)
-                  let second = Palette.color(accent + 2)
-                  let third = Palette.color(accent + 5)
-                  let strength: Double = scheme == .dark ? 0.5 : 0.35
+              private var glow: some View {
+                  let strength: Double = scheme == .dark ? 0.42 : 0.30
+                  let first = Palette.color(accent).opacity(strength)
+                  let second = Palette.color(accent + 2).opacity(strength)
+                  let third = Palette.color(accent + 5).opacity(strength)
                   return ZStack {
-                      blob(first, strength, 340, move ? 120 : -130, move ? -220 : -300)
-                      blob(second, strength, 300, move ? -140 : 130, move ? 120 : -20)
-                      blob(third, strength, 260, move ? 90 : -100, move ? 330 : 260)
+                      spot(first, UnitPoint(x: 0.15, y: 0.05), 420)
+                      spot(second, UnitPoint(x: 0.95, y: 0.50), 380)
+                      spot(third, UnitPoint(x: 0.20, y: 1.0), 400)
                   }
               }
 
-              private func blob(_ color: Color, _ strength: Double, _ size: CGFloat,
-                                _ x: CGFloat, _ y: CGFloat) -> some View {
-                  Circle()
-                      .fill(color.opacity(strength))
-                      .frame(width: size, height: size)
-                      .blur(radius: 90)
-                      .offset(x: x, y: y)
+              private func spot(_ color: Color, _ center: UnitPoint, _ radius: CGFloat) -> some View {
+                  RadialGradient(colors: [color, color.opacity(0)], center: center, startRadius: 0, endRadius: radius)
               }
 
               private var sweep: some View {
@@ -281,7 +294,6 @@ jobs:
                           .frame(maxWidth: .infinity)
                           .padding(.vertical, compact ? 12 : 16)
                           .tintFill(Capsule())
-                          .shadow(color: Color.black.opacity(0.2), radius: configuration.isPressed ? 4 : 12, y: 6)
                           .opacity(enabled ? 1 : 0.45)
                           .scaleEffect(configuration.isPressed ? 0.97 : 1)
                           .animation(.spring(response: 0.3, dampingFraction: 0.65), value: configuration.isPressed)
@@ -725,7 +737,9 @@ jobs:
               @AppStorage("theme") private var theme = "dark"
               @AppStorage("accent") private var accent = 0
               @AppStorage("textSize") private var textSize = 1
+              @AppStorage("glassFull") private var glassFull = false
               @State private var tab = Prefs.int("startTab", 0)
+              @State private var showSplash = Prefs.bool("splash", true)
 
               private var scheme: ColorScheme? {
                   if theme == "light" { return ColorScheme.light }
@@ -733,14 +747,27 @@ jobs:
                   return nil
               }
 
+              private var rebuildKey: String {
+                  return lang + (glassFull ? "-full" : "-lite")
+              }
+
               var body: some View {
-                  MainTabs(tab: $tab)
-                      .id(lang)
-                      .modifier(TextScale(level: textSize))
-                      .environment(\.layoutDirection, appDirection)
-                      .environment(\.locale, Locale(identifier: Prefs.isArabic ? "ar" : "en"))
-                      .tint(Palette.color(accent))
-                      .preferredColorScheme(scheme)
+                  ZStack {
+                      MainTabs(tab: $tab)
+                          .id(rebuildKey)
+                      if showSplash {
+                          SplashView {
+                              withAnimation(.easeOut(duration: 0.35)) { showSplash = false }
+                          }
+                          .transition(.opacity)
+                          .zIndex(1)
+                      }
+                  }
+                  .modifier(TextScale(level: textSize))
+                  .environment(\.layoutDirection, appDirection)
+                  .environment(\.locale, Locale(identifier: Prefs.isArabic ? "ar" : "en"))
+                  .tint(Palette.color(accent))
+                  .preferredColorScheme(scheme)
               }
           }
 
@@ -765,20 +792,215 @@ jobs:
 
               var body: some View {
                   TabView(selection: $tab) {
+                      TodayScreen(go: { (index: Int) -> Void in tab = index })
+                          .tabItem { Label(T("اليوم", "Today"), systemImage: "sun.max.fill") }
+                          .tag(0)
                       CardsHub()
                           .tabItem { Label(T("البطاقات", "Cards"), systemImage: "wand.and.stars") }
-                          .tag(0)
+                          .tag(1)
                       APIsScreen()
                           .tabItem { Label(T("الـAPIs", "APIs"), systemImage: "curlybraces") }
-                          .tag(1)
+                          .tag(2)
                       ToolsScreen()
                           .tabItem { Label(T("الأدوات", "Tools"), systemImage: "square.grid.2x2.fill") }
-                          .tag(2)
+                          .tag(3)
                       SettingsScreen()
                           .tabItem { Label(T("الإعدادات", "Settings"), systemImage: "gearshape.fill") }
-                          .tag(3)
+                          .tag(4)
                   }
                   .environmentObject(apiStore)
+              }
+          }
+          EOF
+
+          cat > Brand.swift <<'EOF'
+          import SwiftUI
+          import UIKit
+
+          enum Brand {
+              static let name = "Darkman Hub"
+              static let maker = "darkman"
+
+              static var version: String {
+                  let info = Bundle.main.infoDictionary
+                  return (info?["CFBundleShortVersionString"] as? String) ?? "3.0"
+              }
+
+              static var build: String {
+                  let info = Bundle.main.infoDictionary
+                  return (info?["CFBundleVersion"] as? String) ?? "3"
+              }
+
+              static var year: String {
+                  return String(Calendar.current.component(.year, from: Date()))
+              }
+
+              static var creditLine: String {
+                  return T("صُنع بواسطة ", "Designed & developed by ") + maker
+              }
+          }
+
+          // MARK: - Logo
+
+          struct LogoMark: View {
+              let size: CGFloat
+
+              var body: some View {
+                  let corner = size * 0.23
+                  let back = RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
+                  let front = RoundedRectangle(cornerRadius: size * 0.13, style: .continuous)
+                  return ZStack {
+                      RoundedRectangle(cornerRadius: corner, style: .continuous)
+                          .fill(LinearGradient(colors: [Color(red: 0.42, green: 0.27, blue: 0.95),
+                                                        Color(red: 0.0, green: 0.45, blue: 0.95)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                      back
+                          .fill(Color.white.opacity(0.16))
+                          .frame(width: size * 0.50, height: size * 0.64)
+                          .rotationEffect(.degrees(9))
+                          .offset(x: size * 0.02)
+                      front
+                          .fill(Color.white.opacity(0.28))
+                          .overlay(front.strokeBorder(Color.white.opacity(0.65), lineWidth: max(1, size * 0.012)))
+                          .frame(width: size * 0.54, height: size * 0.66)
+                          .rotationEffect(.degrees(-8))
+                      Image(systemName: "sparkles")
+                          .font(.system(size: size * 0.24, weight: .bold))
+                          .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.78))
+                          .offset(x: size * 0.22, y: -size * 0.24)
+                  }
+                  .frame(width: size, height: size)
+              }
+          }
+
+          // MARK: - Splash
+
+          struct SplashView: View {
+              let onDone: () -> Void
+              @AppStorage("accent") private var accent = 0
+              @State private var appear = false
+
+              var body: some View {
+                  ZStack {
+                      LinearGradient(colors: [Color(red: 0.03, green: 0.03, blue: 0.08),
+                                              Color(red: 0.09, green: 0.05, blue: 0.20)],
+                                     startPoint: .top, endPoint: .bottom)
+                          .ignoresSafeArea()
+                      RadialGradient(colors: [Palette.color(accent).opacity(0.35), Palette.color(accent).opacity(0)],
+                                     center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: 320)
+                          .ignoresSafeArea()
+                      VStack(spacing: 18) {
+                          Spacer()
+                          LogoMark(size: 112)
+                              .scaleEffect(appear ? 1 : 0.82)
+                              .opacity(appear ? 1 : 0)
+                          Text(Brand.name)
+                              .font(.system(size: 30, weight: .bold, design: .rounded))
+                              .foregroundStyle(Color.white)
+                              .opacity(appear ? 1 : 0)
+                          Spacer()
+                          VStack(spacing: 4) {
+                              Text(T("من", "from"))
+                                  .font(.footnote)
+                                  .foregroundStyle(Color.white.opacity(0.55))
+                              Text(Brand.maker)
+                                  .font(.system(size: 20, weight: .heavy, design: .rounded))
+                                  .tracking(2)
+                                  .foregroundStyle(Color.white)
+                          }
+                          .opacity(appear ? 1 : 0)
+                          .padding(.bottom, 38)
+                      }
+                  }
+                  .onAppear {
+                      withAnimation(.easeOut(duration: 0.6)) { appear = true }
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { onDone() }
+                  }
+              }
+          }
+
+          // MARK: - About
+
+          struct ChangeItem: Identifiable {
+              let id: Int
+              let icon: String
+              let text: String
+          }
+
+          struct AboutSheet: View {
+              private var changes: [ChangeItem] {
+                  return [
+                      ChangeItem(id: 0, icon: "bolt.fill",
+                                 text: T("أداء أسرع وحركة أنعم بخلفية وزجاج أخف", "Faster, smoother motion with a lighter background and glass")),
+                      ChangeItem(id: 1, icon: "sun.max.fill",
+                                 text: T("شاشة «اليوم» باختصاراتك وحالة جهازك", "A Today screen with your shortcuts and device status")),
+                      ChangeItem(id: 2, icon: "doc.viewfinder",
+                                 text: T("ماسح مستندات يحوّل الورق إلى PDF", "Document scanner that turns paper into PDF")),
+                      ChangeItem(id: 3, icon: "calendar",
+                                 text: T("محوّل التاريخ الهجري والميلادي وحاسبة العمر", "Hijri and Gregorian converter with an age calculator")),
+                      ChangeItem(id: 4, icon: "location.north.line.fill",
+                                 text: T("بوصلة اتجاه القبلة", "Qibla direction compass")),
+                      ChangeItem(id: 5, icon: "terminal.fill",
+                                 text: T("استيراد API من أمر cURL", "Import an API from a cURL command")),
+                      ChangeItem(id: 6, icon: "clock.arrow.circlepath",
+                                 text: T("سجل النتائج والـAPIs المفضلة", "Result history and favorite APIs"))
+                  ]
+              }
+
+              private var copyright: String {
+                  var line = "© " + Brand.year
+                  line += " " + Brand.maker + ". "
+                  line += T("جميع الحقوق محفوظة", "All rights reserved")
+                  return line
+              }
+
+              var body: some View {
+                  SheetPage(title: T("حول", "About")) {
+                      VStack(spacing: 10) {
+                          LogoMark(size: 96)
+                          Text(Brand.name)
+                              .font(.system(size: 26, weight: .bold, design: .rounded))
+                          Text(T("الإصدار ", "Version ") + Brand.version + " (" + Brand.build + ")")
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                      }
+                      .frame(maxWidth: .infinity)
+                      .padding(.top, 8)
+                      VStack(spacing: 6) {
+                          Text(Brand.creditLine)
+                              .font(.subheadline.weight(.semibold))
+                          Text(T("أداة متكاملة تسهّل استخدام الآيفون", "An all-in-one toolkit that makes your iPhone easier"))
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                              .multilineTextAlignment(.center)
+                      }
+                      .frame(maxWidth: .infinity)
+                      .padding(16)
+                      .glass(22)
+                      VStack(alignment: .leading, spacing: 12) {
+                          SectionLabel(title: T("الجديد في هذا الإصدار", "What's new"), icon: "sparkles")
+                          ForEach(changes) { item in
+                              HStack(alignment: .top, spacing: 12) {
+                                  Image(systemName: item.icon)
+                                      .font(.subheadline.weight(.bold))
+                                      .foregroundStyle(.tint)
+                                      .frame(width: 24)
+                                  Text(item.text)
+                                      .font(.subheadline)
+                                      .multilineTextAlignment(.leading)
+                                  Spacer(minLength: 0)
+                              }
+                          }
+                      }
+                      .padding(16)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .glass(22)
+                      Text(copyright)
+                          .font(.caption2)
+                          .foregroundStyle(.secondary)
+                          .frame(maxWidth: .infinity)
+                          .padding(.top, 4)
+                  }
               }
           }
           EOF
@@ -1653,6 +1875,7 @@ jobs:
           final class APIRunner: ObservableObject {
               @Published var loading = false
               @Published var outcome: Outcome? = nil
+              var recordsHistory = true
 
               func run(_ api: APIDef, values rawValues: [String: String]) async {
                   if loading { return }
@@ -1682,6 +1905,9 @@ jobs:
                       let net = try await Net.send(request)
                       let result = await Presenter.present(api: api, net: net, values: values)
                       outcome = result
+                      if recordsHistory {
+                          HistoryStore.shared.record(api: api, outcome: result)
+                      }
                       if result.kind == "error" {
                           Haptics.error()
                       } else {
@@ -1712,9 +1938,49 @@ jobs:
           @MainActor
           final class APIStore: ObservableObject {
               @Published var items: [APIDef] = []
+              @Published var favorites: Set<UUID> = []
               private let storageKey = "apis.v1"
+              private let favoritesKey = "fav.v1"
+
+              var sortedItems: [APIDef] {
+                  var top: [APIDef] = []
+                  var rest: [APIDef] = []
+                  for api in items {
+                      if favorites.contains(api.id) { top.append(api) } else { rest.append(api) }
+                  }
+                  return top + rest
+              }
+
+              var favoriteItems: [APIDef] {
+                  return items.filter { favorites.contains($0.id) }
+              }
+
+              func isFavorite(_ api: APIDef) -> Bool {
+                  return favorites.contains(api.id)
+              }
+
+              func toggleFavorite(_ api: APIDef) {
+                  if favorites.contains(api.id) {
+                      favorites.remove(api.id)
+                  } else {
+                      favorites.insert(api.id)
+                  }
+                  saveFavorites()
+              }
+
+              private func saveFavorites() {
+                  let list: [String] = favorites.map { (id: UUID) -> String in id.uuidString }
+                  UserDefaults.standard.set(list, forKey: favoritesKey)
+              }
 
               init() {
+                  if let stored = UserDefaults.standard.stringArray(forKey: favoritesKey) {
+                      var set = Set<UUID>()
+                      for text in stored {
+                          if let id = UUID(uuidString: text) { set.insert(id) }
+                      }
+                      favorites = set
+                  }
                   load()
                   let defaults = UserDefaults.standard
                   if !defaults.bool(forKey: "apis.seeded") {
@@ -1765,6 +2031,10 @@ jobs:
               func delete(_ api: APIDef) {
                   items.removeAll { $0.id == api.id }
                   UserDefaults.standard.removeObject(forKey: "vals." + api.id.uuidString)
+                  if favorites.contains(api.id) {
+                      favorites.remove(api.id)
+                      saveFavorites()
+                  }
                   save()
               }
 
@@ -1913,6 +2183,7 @@ jobs:
               @State private var editing: APIDef? = nil
               @State private var showTemplates = false
               @State private var showImport = false
+              @State private var showHistory = false
 
               var body: some View {
                   NavigationStack {
@@ -1931,7 +2202,7 @@ jobs:
                                                          "Add a new API or start from the ready examples"))
                                           .glass(24)
                                   } else {
-                                      ForEach(store.items) { api in
+                                      ForEach(store.sortedItems) { api in
                                           row(api)
                                       }
                                   }
@@ -1957,6 +2228,9 @@ jobs:
                   .sheet(isPresented: $showImport) {
                       ImportSheet()
                   }
+                  .sheet(isPresented: $showHistory) {
+                      HistorySheet()
+                  }
               }
 
               private var actions: some View {
@@ -1970,10 +2244,13 @@ jobs:
                       .buttonStyle(PrimaryButtonStyle())
                       HStack(spacing: 10) {
                           Button { showTemplates = true } label: {
-                              ActionChip(title: T("أمثلة جاهزة", "Examples"), icon: "square.stack.3d.up.fill")
+                              ActionChip(title: T("أمثلة", "Examples"), icon: "square.stack.3d.up.fill")
                           }
                           Button { showImport = true } label: {
                               ActionChip(title: T("استيراد", "Import"), icon: "square.and.arrow.down")
+                          }
+                          Button { showHistory = true } label: {
+                              ActionChip(title: T("السجل", "History"), icon: "clock.arrow.circlepath")
                           }
                       }
                   }
@@ -1990,10 +2267,14 @@ jobs:
 
               private func row(_ api: APIDef) -> some View {
                   NavigationLink(value: api.id) {
-                      APIRow(api: api, showChevron: true)
+                      APIRow(api: api, showChevron: true, favorite: store.isFavorite(api))
                   }
                   .buttonStyle(.plain)
                   .contextMenu {
+                      Button { store.toggleFavorite(api) } label: {
+                          Label(store.isFavorite(api) ? T("إزالة من المفضلة", "Remove favorite") : T("إضافة للمفضلة", "Add to favorites"),
+                                systemImage: store.isFavorite(api) ? "star.slash" : "star")
+                      }
                       Button { editing = api } label: {
                           Label(T("تعديل", "Edit"), systemImage: "pencil")
                       }
@@ -2013,6 +2294,7 @@ jobs:
           struct APIRow: View {
               let api: APIDef
               var showChevron = true
+              var favorite = false
 
               private var host: String {
                   return URLComponents(string: api.url)?.host ?? api.url
@@ -2022,9 +2304,16 @@ jobs:
                   HStack(spacing: 14) {
                       IconBadge(symbol: api.icon, size: 48, color: Palette.color(api.colorIndex))
                       VStack(alignment: .leading, spacing: 5) {
-                          Text(api.name.isEmpty ? T("بدون اسم", "Untitled") : api.name)
-                              .font(.headline)
-                              .lineLimit(1)
+                          HStack(spacing: 6) {
+                              Text(api.name.isEmpty ? T("بدون اسم", "Untitled") : api.name)
+                                  .font(.headline)
+                                  .lineLimit(1)
+                              if favorite {
+                                  Image(systemName: "star.fill")
+                                      .font(.caption)
+                                      .foregroundStyle(Color.yellow)
+                              }
+                          }
                           HStack(spacing: 6) {
                               Text(api.method)
                                   .font(.caption2.weight(.bold))
@@ -2085,11 +2374,12 @@ jobs:
 
               var body: some View {
                   SheetPage(title: T("استيراد APIs", "Import APIs")) {
-                      Text(T("الصق النص الذي صدّرته من التطبيق (JSON)", "Paste the text you exported from the app (JSON)"))
+                      Text(T("الصق نص JSON الذي صدّرته من التطبيق، أو الصق أمر cURL كاملاً وسيتحول إلى API",
+                             "Paste the JSON you exported from the app, or paste a full cURL command and it becomes an API"))
                           .font(.footnote)
                           .foregroundStyle(.secondary)
                           .frame(maxWidth: .infinity, alignment: .leading)
-                      FieldBox(title: "JSON", icon: "curlybraces", text: $text, multiline: true, mono: true)
+                      FieldBox(title: "JSON / cURL", icon: "curlybraces", text: $text, multiline: true, mono: true)
                           .panel()
                       PasteButton(payloadType: String.self) { items in
                           if let value = items.first { text = value }
@@ -2108,6 +2398,19 @@ jobs:
               }
 
               private func importNow() {
+                  if CurlParser.isCurl(text) {
+                      if let api = CurlParser.parse(text) {
+                          store.add(copyOf: api)
+                          message = T("تم إنشاء API من cURL: ", "Created an API from cURL: ") + api.name
+                          style = "success"
+                          Haptics.success()
+                      } else {
+                          message = T("تعذر فهم أمر cURL. تأكد أن فيه رابطاً صحيحاً", "Could not read the cURL command. Make sure it has a valid URL")
+                          style = "error"
+                          Haptics.error()
+                      }
+                      return
+                  }
                   let count = store.importText(text)
                   if count > 0 {
                       message = T("تم استيراد ", "Imported ") + String(count)
@@ -2125,10 +2428,21 @@ jobs:
 
           struct RunScreen: View {
               let api: APIDef
+              @EnvironmentObject private var store: APIStore
 
               var body: some View {
                   ToolPage(title: api.name.isEmpty ? "API" : api.name) {
                       RunContent(api: api)
+                  }
+                  .toolbar {
+                      ToolbarItem(placement: .navigationBarTrailing) {
+                          Button {
+                              store.toggleFavorite(api)
+                              Haptics.select()
+                          } label: {
+                              Image(systemName: store.isFavorite(api) ? "star.fill" : "star")
+                          }
+                      }
                   }
               }
           }
@@ -3025,6 +3339,209 @@ jobs:
           }
           EOF
 
+          cat > Curl.swift <<'EOF'
+          import Foundation
+
+          enum CurlParser {
+              static func isCurl(_ text: String) -> Bool {
+                  return text.trimmed.lowercased().hasPrefix("curl")
+              }
+
+              private static func normalize(_ text: String) -> String {
+                  var out = text
+                  let pairs: [(String, String)] = [
+                      ("\u{201C}", "\""), ("\u{201D}", "\""), ("\u{2018}", "'"), ("\u{2019}", "'"),
+                      ("\\\r\n", " "), ("\\\n", " ")
+                  ]
+                  for pair in pairs {
+                      out = out.replacingOccurrences(of: pair.0, with: pair.1)
+                  }
+                  return out
+              }
+
+              static func tokens(_ raw: String) -> [String] {
+                  let text = normalize(raw)
+                  var result: [String] = []
+                  var current = ""
+                  var quote: Character? = nil
+                  var started = false
+                  var iterator = text.makeIterator()
+                  while let ch = iterator.next() {
+                      if let open = quote {
+                          if ch == open {
+                              quote = nil
+                          } else if ch == "\\" && open == "\"" {
+                              if let next = iterator.next() {
+                                  if next == "\"" || next == "\\" || next == "$" || next == "`" {
+                                      current.append(next)
+                                  } else {
+                                      current.append(ch)
+                                      current.append(next)
+                                  }
+                              }
+                          } else {
+                              current.append(ch)
+                          }
+                      } else if ch == "'" || ch == "\"" {
+                          quote = ch
+                          started = true
+                      } else if ch == "\\" {
+                          if let next = iterator.next() {
+                              current.append(next)
+                              started = true
+                          }
+                      } else if ch.isWhitespace {
+                          if started || !current.isEmpty {
+                              result.append(current)
+                              current = ""
+                              started = false
+                          }
+                      } else {
+                          current.append(ch)
+                          started = true
+                      }
+                  }
+                  if started || !current.isEmpty { result.append(current) }
+                  return result
+              }
+
+              private static let valueFlags: Set<String> = [
+                  "-X", "--request", "-H", "--header", "-d", "--data", "--data-raw", "--data-binary",
+                  "--data-ascii", "--data-urlencode", "-u", "--user", "-A", "--user-agent", "-b", "--cookie",
+                  "-e", "--referer", "-F", "--form", "-o", "--output", "--url", "-m", "--max-time",
+                  "--connect-timeout", "-x", "--proxy", "-T", "--upload-file", "--json", "--retry"
+              ]
+
+              static func parse(_ text: String) -> APIDef? {
+                  var args = tokens(text)
+                  if args.isEmpty { return nil }
+                  if args[0].lowercased() == "curl" { args.removeFirst() }
+
+                  var method = ""
+                  var urlText = ""
+                  var dataParts: [String] = []
+                  var headers: [KV] = []
+                  var asQuery = false
+                  var skippedForm = false
+                  var index = 0
+
+                  while index < args.count {
+                      let token = args[index]
+                      index += 1
+                      if !token.hasPrefix("-") || token == "-" {
+                          if urlText.isEmpty { urlText = token }
+                          continue
+                      }
+                      if token.hasPrefix("-X") && token.count > 2 && !token.hasPrefix("--") {
+                          method = String(token.dropFirst(2)).uppercased()
+                          continue
+                      }
+                      var value = ""
+                      if valueFlags.contains(token) {
+                          if index < args.count {
+                              value = args[index]
+                              index += 1
+                          }
+                      }
+                      switch token {
+                      case "-X", "--request":
+                          method = value.uppercased()
+                      case "-H", "--header":
+                          if let colon = value.firstIndex(of: ":") {
+                              let name = String(value[value.startIndex..<colon]).trimmed
+                              let content = String(value[value.index(after: colon)...]).trimmed
+                              if !name.isEmpty { headers.append(KV(key: name, value: content)) }
+                          }
+                      case "-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode":
+                          dataParts.append(value)
+                      case "--json":
+                          dataParts.append(value)
+                          headers.append(KV(key: "Content-Type", value: "application/json"))
+                      case "-u", "--user":
+                          let encoded = Data(value.utf8).base64EncodedString()
+                          headers.append(KV(key: "Authorization", value: "Basic " + encoded))
+                      case "-A", "--user-agent":
+                          headers.append(KV(key: "User-Agent", value: value))
+                      case "-b", "--cookie":
+                          headers.append(KV(key: "Cookie", value: value))
+                      case "-e", "--referer":
+                          headers.append(KV(key: "Referer", value: value))
+                      case "-F", "--form":
+                          skippedForm = true
+                      case "--url":
+                          urlText = value
+                      case "-G", "--get":
+                          asQuery = true
+                      case "-I", "--head":
+                          method = "GET"
+                      default:
+                          break
+                      }
+                  }
+
+                  var address = urlText.trimmed
+                  if address.isEmpty { return nil }
+                  if !address.lowercased().hasPrefix("http") { address = "https://" + address }
+                  guard var parts = URLComponents(string: address), let host = parts.host else { return nil }
+
+                  var query: [KV] = []
+                  for item in parts.queryItems ?? [] {
+                      query.append(KV(key: item.name, value: item.value ?? ""))
+                  }
+                  parts.query = nil
+                  parts.fragment = nil
+
+                  let joined = dataParts.joined(separator: "&")
+                  if asQuery && !joined.isEmpty {
+                      for piece in joined.components(separatedBy: "&") {
+                          let pair = piece.components(separatedBy: "=")
+                          let name = pair.first ?? ""
+                          if name.isEmpty { continue }
+                          let content = pair.dropFirst().joined(separator: "=")
+                          query.append(KV(key: name, value: content.removingPercentEncoding ?? content))
+                      }
+                  }
+
+                  var api = APIDef()
+                  api.name = host
+                  api.icon = "terminal.fill"
+                  api.colorIndex = 1
+                  api.url = parts.string ?? address
+                  api.staticQuery = query
+                  api.headers = headers
+                  api.outputType = "auto"
+
+                  let allowed = Meta.methods
+                  var chosen = method
+                  if chosen.isEmpty {
+                      chosen = (!joined.isEmpty && !asQuery) ? "POST" : "GET"
+                  }
+                  api.method = allowed.contains(chosen) ? chosen : "GET"
+
+                  if !joined.isEmpty && !asQuery && api.method != "GET" {
+                      let start = joined.trimmed.first
+                      if start == "{" || start == "[" {
+                          api.bodyMode = "json"
+                      } else {
+                          api.bodyMode = "raw"
+                          var hasType = false
+                          for pair in headers where pair.key.lowercased() == "content-type" { hasType = true }
+                          if !hasType && joined.contains("=") {
+                              api.headers.append(KV(key: "Content-Type", value: "application/x-www-form-urlencoded"))
+                          }
+                      }
+                      api.bodyRaw = joined
+                  }
+                  var notes = T("مستورد من cURL.", "Imported from cURL.")
+                  if skippedForm {
+                      notes += " " + T("تم تجاهل حقول multipart.", "Multipart fields were ignored.")
+                  }
+                  api.note = notes
+                  return api
+              }
+          }
+          EOF
+
           cat > Cards.swift <<'EOF'
           import SwiftUI
           import UIKit
@@ -3056,6 +3573,7 @@ jobs:
                       }
                       .toolbar(.hidden, for: .navigationBar)
                   }
+                  .onAppear { questionRunner.recordsHistory = false }
               }
 
               private var picker: some View {
@@ -3327,6 +3845,396 @@ jobs:
           }
           EOF
 
+          cat > Today.swift <<'EOF'
+          import SwiftUI
+          import UIKit
+
+          // MARK: - History
+
+          struct HistoryEntry: Codable, Identifiable, Hashable {
+              var id = UUID()
+              var apiID = UUID()
+              var apiName = ""
+              var date = Date()
+              var kind = "text"
+              var style = "info"
+              var text = ""
+              var thumb: Data? = nil
+          }
+
+          @MainActor
+          final class HistoryStore: ObservableObject {
+              static let shared = HistoryStore()
+              @Published private(set) var entries: [HistoryEntry] = []
+              private let limit = 60
+
+              nonisolated private static func fileURL() -> URL {
+                  let manager = FileManager.default
+                  let base = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                      ?? manager.temporaryDirectory
+                  return base.appendingPathComponent("history.json")
+              }
+
+              private init() {
+                  let url = HistoryStore.fileURL()
+                  if let data = try? Data(contentsOf: url),
+                     let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
+                      entries = list
+                  }
+              }
+
+              private func persist() {
+                  let snapshot = entries
+                  Task.detached(priority: .utility) {
+                      let url = HistoryStore.fileURL()
+                      let folder = url.deletingLastPathComponent()
+                      try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                      if let data = try? JSONEncoder().encode(snapshot) {
+                          try? data.write(to: url, options: .atomic)
+                      }
+                  }
+              }
+
+              func record(api: APIDef, outcome: Outcome) {
+                  if !Prefs.bool("history", true) { return }
+                  if outcome.kind == "error" { return }
+                  var entry = HistoryEntry()
+                  entry.apiID = api.id
+                  entry.apiName = api.name
+                  entry.kind = outcome.kind
+                  entry.style = outcome.style
+                  if outcome.kind == "image", let image = outcome.image {
+                      entry.thumb = image.shrunk(to: 220).jpegData(compressionQuality: 0.55)
+                  } else {
+                      entry.text = String(outcome.text.prefix(1200))
+                  }
+                  entries.insert(entry, at: 0)
+                  if entries.count > limit {
+                      entries = Array(entries.prefix(limit))
+                  }
+                  persist()
+              }
+
+              func delete(_ entry: HistoryEntry) {
+                  entries.removeAll { $0.id == entry.id }
+                  persist()
+              }
+
+              func clear() {
+                  entries = []
+                  persist()
+              }
+          }
+
+          struct HistoryRow: View {
+              let entry: HistoryEntry
+
+              private var preview: String {
+                  if entry.thumb != nil { return T("نتيجة صورة", "Image result") }
+                  return entry.text
+              }
+
+              @ViewBuilder
+              private var leading: some View {
+                  if let data = entry.thumb, let image = UIImage(data: data) {
+                      Image(uiImage: image)
+                          .resizable()
+                          .scaledToFill()
+                          .frame(width: 52, height: 52)
+                          .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                  } else {
+                      IconBadge(symbol: entry.kind == "link" ? "link" : "text.alignleft", size: 44)
+                  }
+              }
+
+              var body: some View {
+                  HStack(alignment: .top, spacing: 12) {
+                      leading
+                      VStack(alignment: .leading, spacing: 4) {
+                          HStack {
+                              Text(entry.apiName.isEmpty ? "API" : entry.apiName)
+                                  .font(.subheadline.weight(.bold))
+                                  .lineLimit(1)
+                              Spacer(minLength: 6)
+                              Text(entry.date, style: .relative)
+                                  .font(.caption2)
+                                  .foregroundStyle(.secondary)
+                          }
+                          Text(preview)
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                              .lineLimit(3)
+                              .multilineTextAlignment(.leading)
+                      }
+                  }
+                  .padding(12)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .glass(18)
+              }
+          }
+
+          struct HistorySheet: View {
+              @ObservedObject private var history = HistoryStore.shared
+              @State private var confirm = false
+
+              var body: some View {
+                  SheetPage(title: T("السجل", "History")) {
+                      if history.entries.isEmpty {
+                          EmptyState(icon: "clock.arrow.circlepath",
+                                     title: T("لا يوجد سجل بعد", "No history yet"),
+                                     text: T("تظهر هنا نتائج الـAPIs التي تشغّلها", "Results of the APIs you run appear here"))
+                              .glass(24)
+                      } else {
+                          LazyVStack(spacing: 12) {
+                              ForEach(history.entries) { entry in
+                                  item(entry)
+                              }
+                          }
+                          Button(role: .destructive) {
+                              confirm = true
+                          } label: {
+                              Label(T("مسح السجل", "Clear history"), systemImage: "trash")
+                                  .font(.subheadline.bold())
+                                  .foregroundStyle(.red)
+                                  .frame(maxWidth: .infinity)
+                                  .padding(.vertical, 12)
+                                  .glass(18)
+                          }
+                      }
+                  }
+                  .alert(T("مسح السجل؟", "Clear the history?"), isPresented: $confirm) {
+                      Button(T("مسح", "Clear"), role: .destructive) { history.clear() }
+                      Button(T("إلغاء", "Cancel"), role: .cancel) {}
+                  }
+              }
+
+              private func item(_ entry: HistoryEntry) -> some View {
+                  VStack(spacing: 8) {
+                      HistoryRow(entry: entry)
+                      HStack(spacing: 8) {
+                          if !entry.text.isEmpty {
+                              MiniButton(symbol: "doc.on.doc") {
+                                  UIPasteboard.general.string = entry.text
+                                  Haptics.success()
+                              }
+                              ShareLink(item: entry.text) {
+                                  Image(systemName: "square.and.arrow.up")
+                                      .font(.system(size: 14, weight: .bold))
+                                      .foregroundStyle(Color.secondary)
+                                      .frame(width: 30, height: 30)
+                                      .background(Color.primary.opacity(0.07), in: Circle())
+                              }
+                          }
+                          Spacer(minLength: 0)
+                          MiniButton(symbol: "trash", color: Color.red) { history.delete(entry) }
+                      }
+                      .padding(.horizontal, 6)
+                  }
+              }
+          }
+
+          // MARK: - Today
+
+          struct Shortcut: Identifiable {
+              let id: String
+              let icon: String
+              let title: String
+              let color: Int
+          }
+
+          struct TodayScreen: View {
+              let go: (Int) -> Void
+              @EnvironmentObject private var store: APIStore
+              @ObservedObject private var history = HistoryStore.shared
+              @StateObject private var network = NetMonitor()
+              @State private var battery = "-"
+              @State private var free = "-"
+              @State private var showHistory = false
+
+              private var shortcuts: [Shortcut] {
+                  return [
+                      Shortcut(id: "qr", icon: "qrcode.viewfinder", title: T("رمز QR", "QR code"), color: 1),
+                      Shortcut(id: "scan", icon: "doc.viewfinder", title: T("ماسح", "Scanner"), color: 3),
+                      Shortcut(id: "text", icon: "text.viewfinder", title: T("نص وترجمة", "Translate"), color: 5),
+                      Shortcut(id: "clip", icon: "doc.on.clipboard.fill", title: T("الحافظة", "Clipboard"), color: 4),
+                      Shortcut(id: "qibla", icon: "location.north.line.fill", title: T("القبلة", "Qibla"), color: 2),
+                      Shortcut(id: "dates", icon: "calendar", title: T("التاريخ", "Dates"), color: 7)
+                  ]
+              }
+
+              private var greeting: String {
+                  let hour = Calendar.current.component(.hour, from: Date())
+                  if hour >= 5 && hour < 12 { return T("صباح الخير", "Good morning") }
+                  if hour >= 12 && hour < 18 { return T("طاب يومك", "Good afternoon") }
+                  return T("مساء الخير", "Good evening")
+              }
+
+              var body: some View {
+                  NavigationStack {
+                      ZStack {
+                          BackgroundView()
+                          ScrollView {
+                              VStack(spacing: 18) {
+                                  hero
+                                  statusRow
+                                  shortcutGrid
+                                  favoritesSection
+                                  recentSection
+                                  brandFooter
+                              }
+                              .padding(.horizontal, 18)
+                              .padding(.bottom, 30)
+                          }
+                      }
+                      .toolbar(.hidden, for: .navigationBar)
+                      .navigationDestination(for: String.self) { id in
+                          ToolRouter.view(id)
+                      }
+                      .navigationDestination(for: UUID.self) { id in
+                          apiDestination(id)
+                      }
+                  }
+                  .sheet(isPresented: $showHistory) {
+                      HistorySheet()
+                  }
+                  .onAppear { refresh() }
+              }
+
+              // MARK: Sections
+
+              private var hero: some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      Text(greeting)
+                          .font(.system(size: 32, weight: .bold, design: .rounded))
+                      Text(HijriKit.weekday(Date()) + " · " + HijriKit.gregorianString(Date()))
+                          .font(.subheadline)
+                          .foregroundStyle(.secondary)
+                      Text(HijriKit.hijriString(Date()))
+                          .font(.subheadline.weight(.semibold))
+                          .foregroundStyle(.tint)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.top, 16)
+              }
+
+              private var statusRow: some View {
+                  HStack(spacing: 10) {
+                      statTile(icon: "battery.100", title: T("البطارية", "Battery"), value: battery)
+                      statTile(icon: "internaldrive.fill", title: T("المتاح", "Free"), value: free)
+                      statTile(icon: "wifi", title: T("الشبكة", "Network"), value: network.kind)
+                  }
+              }
+
+              private func statTile(icon: String, title: String, value: String) -> some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      Image(systemName: icon)
+                          .font(.subheadline.weight(.bold))
+                          .foregroundStyle(.tint)
+                      Text(value)
+                          .font(.subheadline.weight(.bold))
+                          .lineLimit(1)
+                          .minimumScaleFactor(0.7)
+                      Text(title)
+                          .font(.caption2)
+                          .foregroundStyle(.secondary)
+                  }
+                  .padding(12)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .glass(18)
+              }
+
+              private var shortcutGrid: some View {
+                  let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10),
+                                 GridItem(.flexible(), spacing: 10)]
+                  return VStack(alignment: .leading, spacing: 10) {
+                      SectionLabel(title: T("اختصارات سريعة", "Quick shortcuts"), icon: "bolt.fill")
+                      LazyVGrid(columns: columns, spacing: 10) {
+                          ForEach(shortcuts) { item in
+                              NavigationLink(value: item.id) {
+                                  VStack(spacing: 8) {
+                                      IconBadge(symbol: item.icon, size: 42, color: Palette.color(item.color))
+                                      Text(item.title)
+                                          .font(.caption.weight(.semibold))
+                                          .lineLimit(1)
+                                          .minimumScaleFactor(0.8)
+                                  }
+                                  .padding(.vertical, 14)
+                                  .frame(maxWidth: .infinity)
+                                  .glass(18)
+                              }
+                              .buttonStyle(.plain)
+                          }
+                      }
+                  }
+              }
+
+              private var favoritesSection: some View {
+                  VStack(alignment: .leading, spacing: 10) {
+                      SectionLabel(title: T("المفضلة", "Favorites"), icon: "star.fill")
+                      if store.favoriteItems.isEmpty {
+                          Text(T("اضغط النجمة على أي API ليظهر هنا", "Tap the star on any API and it shows up here"))
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                              .frame(maxWidth: .infinity, alignment: .leading)
+                              .padding(14)
+                              .glass(18)
+                      } else {
+                          ForEach(store.favoriteItems) { api in
+                              NavigationLink(value: api.id) {
+                                  APIRow(api: api, showChevron: true)
+                              }
+                              .buttonStyle(.plain)
+                          }
+                      }
+                  }
+              }
+
+              @ViewBuilder
+              private var recentSection: some View {
+                  if !history.entries.isEmpty {
+                      VStack(alignment: .leading, spacing: 10) {
+                          HStack {
+                              SectionLabel(title: T("آخر النتائج", "Recent results"), icon: "clock.arrow.circlepath")
+                              Button(T("عرض الكل", "See all")) { showHistory = true }
+                                  .font(.footnote.weight(.semibold))
+                          }
+                          ForEach(Array(history.entries.prefix(3))) { entry in
+                              HistoryRow(entry: entry)
+                          }
+                      }
+                  }
+              }
+
+              private var brandFooter: some View {
+                  VStack(spacing: 4) {
+                      Text(Brand.name)
+                          .font(.footnote.weight(.bold))
+                      Text(Brand.creditLine)
+                          .font(.caption2)
+                          .foregroundStyle(.secondary)
+                  }
+                  .frame(maxWidth: .infinity)
+                  .padding(.top, 8)
+              }
+
+              @ViewBuilder
+              private func apiDestination(_ id: UUID) -> some View {
+                  if let api = store.items.first(where: { $0.id == id }) {
+                      RunScreen(api: api)
+                  } else {
+                      EmptyView()
+                  }
+              }
+
+              private func refresh() {
+                  UIDevice.current.isBatteryMonitoringEnabled = true
+                  let level = UIDevice.current.batteryLevel
+                  battery = level < 0 ? "-" : String(Int(level * 100)) + "%"
+                  free = ImageJobs.sizeText(Int(DeviceFacts.storage().free))
+              }
+          }
+          EOF
+
           cat > Tools.swift <<'EOF'
           import SwiftUI
           import UIKit
@@ -3351,12 +4259,18 @@ jobs:
                   return [
                       ToolItem(id: "qr", icon: "qrcode.viewfinder", color: 1,
                                title: T("رمز QR", "QR code"), subtitle: T("مسح وإنشاء", "Scan and create")),
+                      ToolItem(id: "scan", icon: "doc.viewfinder", color: 3,
+                               title: T("ماسح المستندات", "Document scanner"), subtitle: T("ورق إلى PDF", "Paper to PDF")),
                       ToolItem(id: "text", icon: "text.viewfinder", color: 5,
                                title: T("نص وترجمة", "Text & translate"), subtitle: T("من الصور", "From images")),
                       ToolItem(id: "clip", icon: "doc.on.clipboard.fill", color: 4,
                                title: T("الحافظة والملاحظات", "Clipboard & notes"), subtitle: T("سجل وملاحظات سريعة", "History and quick notes")),
                       ToolItem(id: "images", icon: "photo.stack", color: 3,
                                title: T("صور و PDF", "Images & PDF"), subtitle: T("ضغط وتحويل", "Compress and convert")),
+                      ToolItem(id: "dates", icon: "calendar", color: 4,
+                               title: T("محوّل التاريخ", "Date converter"), subtitle: T("هجري وميلادي والعمر", "Hijri, Gregorian, age")),
+                      ToolItem(id: "qibla", icon: "location.north.line.fill", color: 2,
+                               title: T("اتجاه القبلة", "Qibla"), subtitle: T("بوصلة للكعبة", "Compass to the Kaaba")),
                       ToolItem(id: "device", icon: "iphone", color: 2,
                                title: T("معلومات الجهاز", "Device info"), subtitle: T("بطارية وتخزين وشبكة", "Battery, storage, network")),
                       ToolItem(id: "password", icon: "key.fill", color: 6,
@@ -3427,11 +4341,21 @@ jobs:
 
               @ViewBuilder
               private func destination(_ id: String) -> some View {
+                  ToolRouter.view(id)
+              }
+          }
+
+          enum ToolRouter {
+              @ViewBuilder
+              static func view(_ id: String) -> some View {
                   switch id {
                   case "qr": QRTool()
+                  case "scan": DocScanTool()
                   case "text": TextTranslateTool()
                   case "clip": ClipboardTool()
                   case "images": ImagesTool()
+                  case "dates": DatesTool()
+                  case "qibla": QiblaTool()
                   case "device": DeviceTool()
                   case "password": PasswordTool()
                   case "textools": TextUtilsTool()
@@ -4164,7 +5088,7 @@ jobs:
                   for item in items {
                       if item.isNote || item.pinned {
                           kept.append(item)
-                      } else if plain < 200 {
+                      } else if plain < 100 {
                           plain += 1
                           kept.append(item)
                       }
@@ -4247,8 +5171,10 @@ jobs:
                                          : T("اضغط «ملاحظة جديدة» للبدء", "Tap New note to start"))
                               .glass(24)
                       } else {
-                          ForEach(filtered) { item in
-                              row(item)
+                          LazyVStack(spacing: 12) {
+                              ForEach(filtered) { item in
+                                  row(item)
+                              }
                           }
                           clearButton
                       }
@@ -4400,26 +5326,32 @@ jobs:
                   return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
               }
 
-              static func makePDF(_ images: [UIImage]) -> URL? {
+              static func makePDF(_ images: [UIImage], matchSize: Bool = false, name: String = "images") -> URL? {
                   if images.isEmpty { return nil }
                   let page = CGRect(x: 0, y: 0, width: 595, height: 842)
                   let area = page.insetBy(dx: 20, dy: 20)
                   let renderer = UIGraphicsPDFRenderer(bounds: page)
                   let data = renderer.pdfData { context in
                       for source in images {
-                          context.beginPage()
                           let image = source.shrunk(to: 2200)
                           let width = max(image.size.width, 1)
                           let height = max(image.size.height, 1)
-                          let ratio = min(area.width / width, area.height / height)
-                          let drawWidth = width * ratio
-                          let drawHeight = height * ratio
-                          let rect = CGRect(x: area.midX - drawWidth / 2, y: area.midY - drawHeight / 2,
-                                            width: drawWidth, height: drawHeight)
-                          image.draw(in: rect)
+                          if matchSize {
+                              let bounds = CGRect(x: 0, y: 0, width: 595, height: 595 * height / width)
+                              context.beginPage(withBounds: bounds, pageInfo: [:])
+                              image.draw(in: bounds)
+                          } else {
+                              context.beginPage()
+                              let ratio = min(area.width / width, area.height / height)
+                              let drawWidth = width * ratio
+                              let drawHeight = height * ratio
+                              let rect = CGRect(x: area.midX - drawWidth / 2, y: area.midY - drawHeight / 2,
+                                                width: drawWidth, height: drawHeight)
+                              image.draw(in: rect)
+                          }
                       }
                   }
-                  let url = tempURL("images-" + String(Int(Date().timeIntervalSince1970)) + ".pdf")
+                  let url = tempURL(name + "-" + String(Int(Date().timeIntervalSince1970)) + ".pdf")
                   do {
                       try data.write(to: url)
                       return url
@@ -5678,6 +6610,722 @@ jobs:
           }
           EOF
 
+          cat > Tools3.swift <<'EOF'
+          import SwiftUI
+          import UIKit
+          import VisionKit
+          import CoreLocation
+
+          // MARK: - Document scanner
+
+          struct DocumentScanner: UIViewControllerRepresentable {
+              let onFinish: ([UIImage]) -> Void
+              let onCancel: () -> Void
+
+              func makeCoordinator() -> ScannerCoordinator {
+                  return ScannerCoordinator(onFinish: onFinish, onCancel: onCancel)
+              }
+
+              func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+                  let controller = VNDocumentCameraViewController()
+                  controller.delegate = context.coordinator
+                  return controller
+              }
+
+              func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {}
+          }
+
+          final class ScannerCoordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+              let onFinish: ([UIImage]) -> Void
+              let onCancel: () -> Void
+
+              init(onFinish: @escaping ([UIImage]) -> Void, onCancel: @escaping () -> Void) {
+                  self.onFinish = onFinish
+                  self.onCancel = onCancel
+              }
+
+              func documentCameraViewController(_ controller: VNDocumentCameraViewController,
+                                                didFinishWith scan: VNDocumentCameraScan) {
+                  var pages: [UIImage] = []
+                  for index in 0..<scan.pageCount {
+                      pages.append(scan.imageOfPage(at: index))
+                  }
+                  onFinish(pages)
+              }
+
+              func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+                  onCancel()
+              }
+
+              func documentCameraViewController(_ controller: VNDocumentCameraViewController,
+                                                didFailWithError error: Error) {
+                  onCancel()
+              }
+          }
+
+          struct DocScanTool: View {
+              @State private var pages: [UIImage] = []
+              @State private var showScanner = false
+              @State private var pdfURL: URL? = nil
+              @State private var text = ""
+              @State private var busy = false
+              @State private var note: String? = nil
+              @State private var noteStyle = "info"
+
+              var body: some View {
+                  ToolPage(title: T("ماسح المستندات", "Document scanner")) {
+                      startCard
+                      if !pages.isEmpty {
+                          pagesCard
+                          outputCard
+                      }
+                      if busy {
+                          SpinnerRing().frame(maxWidth: .infinity).padding(10)
+                      }
+                      if let note = note {
+                          NoticeView(text: note, style: noteStyle)
+                      }
+                      if !text.isEmpty { textCard }
+                  }
+                  .fullScreenCover(isPresented: $showScanner) {
+                      DocumentScanner(onFinish: { (images: [UIImage]) -> Void in
+                          pages.append(contentsOf: images)
+                          showScanner = false
+                          text = ""
+                          rebuildPDF()
+                          Haptics.success()
+                      }, onCancel: {
+                          showScanner = false
+                      })
+                      .ignoresSafeArea()
+                  }
+              }
+
+              private var startCard: some View {
+                  VStack(spacing: 12) {
+                      IconBadge(symbol: "doc.viewfinder", size: 58)
+                      Text(T("صوّر الورق بالكاميرا وسيتم قصّه وتحسينه تلقائياً", "Photograph paper and it is cropped and enhanced automatically"))
+                          .font(.subheadline)
+                          .foregroundStyle(.secondary)
+                          .multilineTextAlignment(.center)
+                      Button {
+                          if VNDocumentCameraViewController.isSupported {
+                              showScanner = true
+                          } else {
+                              note = T("الماسح غير مدعوم على هذا الجهاز", "The scanner is not supported on this device")
+                              noteStyle = "warning"
+                          }
+                      } label: {
+                          Label(pages.isEmpty ? T("ابدأ المسح", "Start scanning") : T("إضافة صفحات", "Add pages"),
+                                systemImage: "camera.viewfinder")
+                      }
+                      .buttonStyle(PrimaryButtonStyle())
+                  }
+                  .padding(18)
+                  .frame(maxWidth: .infinity)
+                  .glass(24)
+              }
+
+              private var pagesCard: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("الصفحات", "Pages") + " (" + String(pages.count) + ")", icon: "square.stack.fill")
+                      ScrollView(.horizontal, showsIndicators: false) {
+                          LazyHStack(spacing: 10) {
+                              ForEach(0..<pages.count, id: \.self) { index in
+                                  thumb(index)
+                              }
+                          }
+                      }
+                  }
+                  .panel()
+              }
+
+              private func thumb(_ index: Int) -> some View {
+                  ZStack(alignment: .topTrailing) {
+                      Image(uiImage: pages[index])
+                          .resizable()
+                          .scaledToFill()
+                          .frame(width: 92, height: 124)
+                          .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                          .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                              .strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                      Button {
+                          remove(index)
+                      } label: {
+                          Image(systemName: "xmark.circle.fill")
+                              .font(.title3)
+                              .foregroundStyle(Color.white, Color.black.opacity(0.55))
+                      }
+                      .buttonStyle(.plain)
+                      .padding(4)
+                  }
+              }
+
+              private var outputCard: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("الناتج", "Output"), icon: "doc.richtext.fill")
+                      HStack(spacing: 10) {
+                          if let url = pdfURL {
+                              ShareLink(item: url) {
+                                  ActionChip(title: T("مشاركة PDF", "Share PDF"), icon: "square.and.arrow.up.fill")
+                              }
+                          }
+                          Button {
+                              extractText()
+                          } label: {
+                              ActionChip(title: T("استخراج النص", "Extract text"), icon: "text.viewfinder")
+                          }
+                          .disabled(busy)
+                      }
+                      Button(role: .destructive) {
+                          pages = []
+                          pdfURL = nil
+                          text = ""
+                          note = nil
+                      } label: {
+                          Label(T("مسح كل الصفحات", "Remove all pages"), systemImage: "trash")
+                              .font(.footnote.weight(.semibold))
+                              .foregroundStyle(.red)
+                              .frame(maxWidth: .infinity)
+                      }
+                  }
+                  .panel()
+              }
+
+              private var textCard: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("النص المستخرج", "Extracted text"), icon: "text.alignleft")
+                      Text(text)
+                          .font(.callout)
+                          .textSelection(.enabled)
+                          .frame(maxWidth: .infinity, alignment: .leading)
+                      HStack(spacing: 10) {
+                          Button {
+                              UIPasteboard.general.string = text
+                              Haptics.success()
+                          } label: {
+                              ActionChip(title: T("نسخ", "Copy"), icon: "doc.on.doc.fill")
+                          }
+                          ShareLink(item: text) {
+                              ActionChip(title: T("مشاركة", "Share"), icon: "square.and.arrow.up.fill")
+                          }
+                      }
+                  }
+                  .panel()
+              }
+
+              private func remove(_ index: Int) {
+                  if index < pages.count { pages.remove(at: index) }
+                  text = ""
+                  rebuildPDF()
+              }
+
+              private func rebuildPDF() {
+                  if pages.isEmpty {
+                      pdfURL = nil
+                      return
+                  }
+                  pdfURL = ImageJobs.makePDF(pages, matchSize: true, name: "scan")
+              }
+
+              private func extractText() {
+                  let source = pages
+                  busy = true
+                  note = nil
+                  Task {
+                      var parts: [String] = []
+                      for image in source {
+                          let piece = await OCR.read(image)
+                          if !piece.trimmed.isEmpty { parts.append(piece) }
+                      }
+                      text = parts.joined(separator: "\n\n")
+                      if text.isEmpty {
+                          note = T("لم أجد نصاً في الصفحات", "No text found in the pages")
+                          noteStyle = "warning"
+                      } else {
+                          Haptics.success()
+                      }
+                      busy = false
+                  }
+              }
+          }
+
+          // MARK: - Hijri and Gregorian dates
+
+          enum HijriKit {
+              static func displayLocale() -> Locale {
+                  if Prefs.isArabic { return Locale(identifier: "ar-u-nu-latn") }
+                  return Locale(identifier: "en_US")
+              }
+
+              static func hijri() -> Calendar {
+                  var cal = Calendar(identifier: .islamicUmmAlQura)
+                  cal.locale = displayLocale()
+                  return cal
+              }
+
+              static func gregorian() -> Calendar {
+                  var cal = Calendar(identifier: .gregorian)
+                  cal.locale = displayLocale()
+                  return cal
+              }
+
+              private static func format(_ date: Date, calendar: Calendar, pattern: String) -> String {
+                  let formatter = DateFormatter()
+                  formatter.calendar = calendar
+                  formatter.locale = displayLocale()
+                  formatter.dateFormat = pattern
+                  return formatter.string(from: date)
+              }
+
+              static func hijriString(_ date: Date) -> String {
+                  let text = format(date, calendar: hijri(), pattern: "d MMMM yyyy")
+                  return text + (Prefs.isArabic ? " هـ" : " AH")
+              }
+
+              static func gregorianString(_ date: Date) -> String {
+                  return format(date, calendar: gregorian(), pattern: "d MMMM yyyy")
+              }
+
+              static func weekday(_ date: Date) -> String {
+                  return format(date, calendar: gregorian(), pattern: "EEEE")
+              }
+
+              static func monthNames() -> [String] {
+                  return hijri().monthSymbols
+              }
+
+              static func date(year: Int, month: Int, day: Int) -> Date? {
+                  var parts = DateComponents()
+                  parts.year = year
+                  parts.month = month
+                  parts.day = day
+                  return hijri().date(from: parts)
+              }
+
+              static func daysInMonth(year: Int, month: Int) -> Int {
+                  guard let first = date(year: year, month: month, day: 1),
+                        let range = hijri().range(of: .day, in: .month, for: first) else { return 30 }
+                  return range.count
+              }
+          }
+
+          struct DatesTool: View {
+              @State private var gDate = Date()
+              @State private var hYear = 1447
+              @State private var hMonth = 1
+              @State private var hDay = 1
+              @State private var birth = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
+              @State private var fromDate = Date()
+              @State private var toDate = Date()
+              @State private var ready = false
+
+              private var hijriResult: Date? {
+                  let limit = HijriKit.daysInMonth(year: hYear, month: hMonth)
+                  return HijriKit.date(year: hYear, month: hMonth, day: min(hDay, limit))
+              }
+
+              var body: some View {
+                  ToolPage(title: T("محوّل التاريخ", "Date converter")) {
+                      todayCard
+                      toHijriCard
+                      toGregorianCard
+                      ageCard
+                      differenceCard
+                  }
+                  .onAppear { setup() }
+              }
+
+              private func setup() {
+                  if ready { return }
+                  ready = true
+                  let parts = HijriKit.hijri().dateComponents([.year, .month, .day], from: Date())
+                  hYear = parts.year ?? 1447
+                  hMonth = parts.month ?? 1
+                  hDay = parts.day ?? 1
+              }
+
+              private var todayCard: some View {
+                  VStack(alignment: .leading, spacing: 6) {
+                      SectionLabel(title: T("اليوم", "Today"), icon: "sun.max.fill")
+                      Text(HijriKit.weekday(Date()))
+                          .font(.title3.weight(.bold))
+                      Text(HijriKit.hijriString(Date()))
+                          .font(.headline)
+                          .foregroundStyle(.tint)
+                      Text(HijriKit.gregorianString(Date()))
+                          .font(.subheadline)
+                          .foregroundStyle(.secondary)
+                  }
+                  .padding(18)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .glass(24)
+              }
+
+              private var toHijriCard: some View {
+                  VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("ميلادي ← هجري", "Gregorian → Hijri"), icon: "arrow.left.arrow.right")
+                      DatePicker(T("التاريخ", "Date"), selection: $gDate, displayedComponents: .date)
+                      resultLine(HijriKit.weekday(gDate), HijriKit.hijriString(gDate))
+                  }
+                  .panel()
+              }
+
+              private var toGregorianCard: some View {
+                  let names = HijriKit.monthNames()
+                  return VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("هجري ← ميلادي", "Hijri → Gregorian"), icon: "arrow.left.arrow.right")
+                      HStack(spacing: 10) {
+                          Picker(T("اليوم", "Day"), selection: $hDay) {
+                              ForEach(1...30, id: \.self) { value in
+                                  Text(String(value)).tag(value)
+                              }
+                          }
+                          .pickerStyle(.menu)
+                          Picker(T("الشهر", "Month"), selection: $hMonth) {
+                              ForEach(0..<names.count, id: \.self) { index in
+                                  Text(names[index]).tag(index + 1)
+                              }
+                          }
+                          .pickerStyle(.menu)
+                          Spacer(minLength: 0)
+                      }
+                      Stepper(value: $hYear, in: 1300...1600) {
+                          Text(T("السنة: ", "Year: ") + String(hYear))
+                              .font(.subheadline.weight(.semibold))
+                      }
+                      if let date = hijriResult {
+                          resultLine(HijriKit.weekday(date), HijriKit.gregorianString(date))
+                      }
+                  }
+                  .panel()
+              }
+
+              private var ageCard: some View {
+                  let parts = HijriKit.gregorian().dateComponents([.year, .month, .day], from: birth, to: Date())
+                  let days = HijriKit.gregorian().dateComponents([.day], from: birth, to: Date()).day ?? 0
+                  return VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("حاسبة العمر", "Age calculator"), icon: "birthday.cake.fill")
+                      DatePicker(T("تاريخ الميلاد", "Birth date"), selection: $birth, in: ...Date(),
+                                 displayedComponents: .date)
+                      resultLine(ageText(parts), T("إجمالي الأيام: ", "Total days: ") + String(days))
+                  }
+                  .panel()
+              }
+
+              private func ageText(_ parts: DateComponents) -> String {
+                  let years = parts.year ?? 0
+                  let months = parts.month ?? 0
+                  let days = parts.day ?? 0
+                  var text = String(years) + T(" سنة، ", " years, ")
+                  text += String(months) + T(" شهر، ", " months, ")
+                  text += String(days) + T(" يوم", " days")
+                  return text
+              }
+
+              private var differenceCard: some View {
+                  let cal = HijriKit.gregorian()
+                  let start = cal.startOfDay(for: fromDate)
+                  let end = cal.startOfDay(for: toDate)
+                  let days = cal.dateComponents([.day], from: start, to: end).day ?? 0
+                  return VStack(alignment: .leading, spacing: 12) {
+                      SectionLabel(title: T("الفرق بين تاريخين", "Days between dates"), icon: "calendar.badge.clock")
+                      DatePicker(T("من", "From"), selection: $fromDate, displayedComponents: .date)
+                      DatePicker(T("إلى", "To"), selection: $toDate, displayedComponents: .date)
+                      resultLine(String(abs(days)) + T(" يوم", " days"), T("بين التاريخين", "between the two dates"))
+                  }
+                  .panel()
+              }
+
+              private func resultLine(_ title: String, _ detail: String) -> some View {
+                  VStack(alignment: .leading, spacing: 4) {
+                      Text(title).font(.headline)
+                      Text(detail)
+                          .font(.subheadline)
+                          .foregroundStyle(.secondary)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(12)
+                  .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+              }
+          }
+
+          // MARK: - Qibla
+
+          @MainActor
+          final class QiblaModel: NSObject, ObservableObject, CLLocationManagerDelegate {
+              @Published var heading = 0.0
+              @Published var display = 0.0
+              @Published var bearing = 0.0
+              @Published var distanceKm = 0.0
+              @Published var status: CLAuthorizationStatus = .notDetermined
+              @Published var hasLocation = false
+              private var lastHeading = 0.0
+              private var hasHeading = false
+              private let manager = CLLocationManager()
+
+              var headingAvailable: Bool {
+                  return CLLocationManager.headingAvailable()
+              }
+
+              var allowed: Bool {
+                  return status == .authorizedWhenInUse || status == .authorizedAlways
+              }
+
+              override init() {
+                  super.init()
+                  manager.delegate = self
+                  manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+                  manager.headingFilter = 2
+                  status = manager.authorizationStatus
+              }
+
+              func start() {
+                  if status == .notDetermined {
+                      manager.requestWhenInUseAuthorization()
+                  } else if allowed {
+                      begin()
+                  }
+              }
+
+              func stop() {
+                  manager.stopUpdatingHeading()
+                  manager.stopUpdatingLocation()
+              }
+
+              private func begin() {
+                  manager.startUpdatingLocation()
+                  if CLLocationManager.headingAvailable() {
+                      manager.startUpdatingHeading()
+                  }
+              }
+
+              fileprivate func apply(status newStatus: CLAuthorizationStatus) {
+                  status = newStatus
+                  if allowed { begin() }
+              }
+
+              fileprivate func apply(latitude: Double, longitude: Double) {
+                  bearing = QiblaMath.bearing(latitude: latitude, longitude: longitude)
+                  distanceKm = QiblaMath.distanceKm(latitude: latitude, longitude: longitude)
+                  hasLocation = true
+              }
+
+              fileprivate func apply(heading value: Double) {
+                  if hasHeading {
+                      var delta = value - lastHeading
+                      while delta > 180 { delta -= 360 }
+                      while delta < -180 { delta += 360 }
+                      display += delta
+                  } else {
+                      display = value
+                      hasHeading = true
+                  }
+                  lastHeading = value
+                  heading = value
+              }
+
+              nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+                  guard let last = locations.last else { return }
+                  let latitude = last.coordinate.latitude
+                  let longitude = last.coordinate.longitude
+                  Task { @MainActor in
+                      self.apply(latitude: latitude, longitude: longitude)
+                  }
+              }
+
+              nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+                  let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+                  Task { @MainActor in
+                      self.apply(heading: value)
+                  }
+              }
+
+              nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+                  let newStatus = manager.authorizationStatus
+                  Task { @MainActor in
+                      self.apply(status: newStatus)
+                  }
+              }
+
+              nonisolated func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+                  return true
+              }
+          }
+
+          enum QiblaMath {
+              static let kaabaLatitude = 21.4225
+              static let kaabaLongitude = 39.8262
+
+              static func bearing(latitude: Double, longitude: Double) -> Double {
+                  let toRad = Double.pi / 180.0
+                  let phi1 = latitude * toRad
+                  let phi2 = kaabaLatitude * toRad
+                  let dLon = (kaabaLongitude - longitude) * toRad
+                  let y = sin(dLon) * cos(phi2)
+                  let x1 = cos(phi1) * sin(phi2)
+                  let x2 = sin(phi1) * cos(phi2) * cos(dLon)
+                  var degrees = atan2(y, x1 - x2) * 180.0 / Double.pi
+                  if degrees < 0 { degrees += 360 }
+                  return degrees
+              }
+
+              static func distanceKm(latitude: Double, longitude: Double) -> Double {
+                  let here = CLLocation(latitude: latitude, longitude: longitude)
+                  let kaaba = CLLocation(latitude: kaabaLatitude, longitude: kaabaLongitude)
+                  return here.distance(from: kaaba) / 1000.0
+              }
+          }
+
+          struct QiblaTool: View {
+              @StateObject private var model = QiblaModel()
+              @State private var aligned = false
+
+              private var delta: Double {
+                  var diff = model.bearing - model.heading
+                  while diff > 180 { diff -= 360 }
+                  while diff < -180 { diff += 360 }
+                  return diff
+              }
+
+              var body: some View {
+                  ToolPage(title: T("اتجاه القبلة", "Qibla direction")) {
+                      if model.status == .denied || model.status == .restricted {
+                          deniedCard
+                      } else if !model.headingAvailable {
+                          NoticeView(text: T("هذا الجهاز لا يحتوي بوصلة", "This device has no compass"), style: "warning")
+                      } else {
+                          compassCard
+                          infoCard
+                      }
+                  }
+                  .onAppear { model.start() }
+                  .onDisappear { model.stop() }
+                  .onChange(of: delta) { value in
+                      let nowAligned = model.hasLocation && abs(value) < 4
+                      if nowAligned != aligned {
+                          aligned = nowAligned
+                          if nowAligned { Haptics.success() }
+                      }
+                  }
+              }
+
+              private var deniedCard: some View {
+                  VStack(spacing: 12) {
+                      EmptyState(icon: "location.slash.fill",
+                                 title: T("الموقع غير مسموح", "Location is not allowed"),
+                                 text: T("اسمح للتطبيق بالوصول للموقع من إعدادات الآيفون لحساب اتجاه القبلة",
+                                         "Allow location access in iPhone Settings to calculate the Qibla direction"))
+                      Button {
+                          if let url = URL(string: UIApplication.openSettingsURLString) {
+                              UIApplication.shared.open(url)
+                          }
+                      } label: {
+                          Label(T("فتح الإعدادات", "Open Settings"), systemImage: "gear")
+                      }
+                      .buttonStyle(PrimaryButtonStyle(compact: true))
+                  }
+                  .padding(16)
+                  .glass(24)
+              }
+
+              private var compassCard: some View {
+                  let size: CGFloat = 280
+                  let tint: Color = aligned ? Color.green : Color.accentColor
+                  return ZStack {
+                      dial(size: size)
+                          .rotationEffect(.degrees(-model.display))
+                          .animation(.easeOut(duration: 0.2), value: model.display)
+                      Image(systemName: "arrowtriangle.down.fill")
+                          .font(.system(size: 22))
+                          .foregroundStyle(tint)
+                          .offset(y: -(size / 2) - 6)
+                      Circle()
+                          .fill(tint.opacity(0.9))
+                          .frame(width: 10, height: 10)
+                  }
+                  .frame(width: size + 20, height: size + 36)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 10)
+                  .glass(28)
+              }
+
+              private func dial(size: CGFloat) -> some View {
+                  let radius = size / 2
+                  return ZStack {
+                      Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 2)
+                      ForEach(0..<36, id: \.self) { index in
+                          let major = index % 9 == 0
+                          Capsule()
+                              .fill(Color.primary.opacity(major ? 0.7 : 0.25))
+                              .frame(width: major ? 3 : 2, height: major ? 16 : 8)
+                              .offset(y: -(radius - 14))
+                              .rotationEffect(.degrees(Double(index) * 10))
+                      }
+                      Text("N")
+                          .font(.system(size: 18, weight: .heavy, design: .rounded))
+                          .foregroundStyle(Color.red)
+                          .offset(y: -(radius - 44))
+                      Text("E")
+                          .font(.system(size: 14, weight: .bold, design: .rounded))
+                          .foregroundStyle(.secondary)
+                          .offset(x: radius - 44)
+                      Text("S")
+                          .font(.system(size: 14, weight: .bold, design: .rounded))
+                          .foregroundStyle(.secondary)
+                          .offset(y: radius - 44)
+                      Text("W")
+                          .font(.system(size: 14, weight: .bold, design: .rounded))
+                          .foregroundStyle(.secondary)
+                          .offset(x: -(radius - 44))
+                      Text("🕋")
+                          .font(.system(size: 32))
+                          .offset(y: -(radius - 78))
+                          .rotationEffect(.degrees(model.bearing))
+                  }
+                  .frame(width: size, height: size)
+                  .drawingGroup()
+              }
+
+              private var infoCard: some View {
+                  VStack(spacing: 10) {
+                      if model.hasLocation {
+                          Text(String(Int(model.bearing.rounded())) + "°")
+                              .font(.system(size: 40, weight: .heavy, design: .rounded))
+                          Text(T("اتجاه القبلة من الشمال", "Qibla bearing from north"))
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                          Text(T("المسافة إلى الكعبة: ", "Distance to the Kaaba: ") + distanceText)
+                              .font(.subheadline.weight(.semibold))
+                          if aligned {
+                              Label(T("أنت باتجاه القبلة", "You are facing the Qibla"), systemImage: "checkmark.seal.fill")
+                                  .font(.subheadline.weight(.bold))
+                                  .foregroundStyle(Color.green)
+                          }
+                      } else {
+                          SpinnerRing().scaleEffect(0.6)
+                          Text(T("جاري تحديد موقعك...", "Finding your location..."))
+                              .font(.footnote)
+                              .foregroundStyle(.secondary)
+                      }
+                      Text(T("امسك الهاتف أفقياً وابتعد عن المغناطيس والمعادن. حرّك الهاتف على شكل ٨ إذا طلب المعايرة.",
+                             "Hold the phone flat and keep away from magnets and metal. Move it in a figure 8 if it asks to calibrate."))
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                          .multilineTextAlignment(.center)
+                  }
+                  .padding(16)
+                  .frame(maxWidth: .infinity)
+                  .glass(24)
+              }
+
+              private var distanceText: String {
+                  let value = Int(model.distanceKm.rounded())
+                  return String(value) + T(" كم", " km")
+              }
+          }
+          EOF
+
           cat > Settings.swift <<'EOF'
           import SwiftUI
           import UIKit
@@ -5779,7 +7427,9 @@ jobs:
               @AppStorage("theme") private var theme = "dark"
               @AppStorage("accent") private var accent = 0
               @AppStorage("bg") private var background = "aurora"
-              @AppStorage("anim") private var animate = true
+              @AppStorage("glassFull") private var glassFull = false
+              @AppStorage("splash") private var splash = true
+              @AppStorage("history") private var keepHistory = true
               @AppStorage("textSize") private var textSize = 1
               @AppStorage("haptics") private var haptics = true
               @AppStorage("timeout") private var timeout = 30
@@ -5790,6 +7440,7 @@ jobs:
 
               @State private var showImport = false
               @State private var showGuide = false
+              @State private var showAbout = false
               @State private var confirm = ""
               @State private var showConfirm = false
               @State private var message: String? = nil
@@ -5823,6 +7474,9 @@ jobs:
                   }
                   .sheet(isPresented: $showGuide) {
                       GuideSheet()
+                  }
+                  .sheet(isPresented: $showAbout) {
+                      AboutSheet()
                   }
                   .alert(confirmTitle, isPresented: $showConfirm) {
                       Button(T("نعم", "Yes"), role: .destructive) { performConfirmed() }
@@ -5878,8 +7532,9 @@ jobs:
                       }
                       .padding(.vertical, 6)
                       SettingDivider()
-                      SettingRow(icon: "sparkles", color: Palette.color(5), title: T("حركة الخلفية", "Animated background")) {
-                          Toggle("", isOn: $animate).labelsHidden()
+                      SettingRow(icon: "sparkles", color: Palette.color(5), title: T("زجاج كامل", "Full glass"),
+                                 subtitle: T("أجمل لكنه أثقل على الجهاز. الإيقاف أسرع وأنعم", "Prettier but heavier. Off is faster and smoother")) {
+                          Toggle("", isOn: $glassFull).labelsHidden()
                       }
                       SettingDivider()
                       VStack(alignment: .leading, spacing: 8) {
@@ -5949,6 +7604,16 @@ jobs:
                           Toggle("", isOn: $autosave).labelsHidden()
                       }
                       SettingDivider()
+                      SettingRow(icon: "clock.arrow.circlepath", color: Palette.color(5), title: T("حفظ السجل", "Keep history"),
+                                 subtitle: T("احفظ آخر نتائج الـAPIs", "Save the latest API results")) {
+                          Toggle("", isOn: $keepHistory).labelsHidden()
+                      }
+                      SettingDivider()
+                      SettingRow(icon: "play.rectangle.fill", color: Palette.color(0), title: T("شاشة البداية", "Splash screen"),
+                                 subtitle: T("شاشة قصيرة عند فتح التطبيق", "A short screen when the app opens")) {
+                          Toggle("", isOn: $splash).labelsHidden()
+                      }
+                      SettingDivider()
                       SettingRow(icon: "text.badge.checkmark", color: Palette.color(4), title: T("تذكّر المدخلات", "Remember inputs"),
                                  subtitle: T("يحفظ ما كتبته في حقول كل API", "Keeps what you typed in each API's fields")) {
                           Toggle("", isOn: $remember).labelsHidden()
@@ -5968,12 +7633,13 @@ jobs:
                           .pickerStyle(.menu)
                       }
                       SettingDivider()
-                      SettingRow(icon: "rectangle.stack.fill", color: Palette.color(2), title: T("شاشة البداية", "Start screen")) {
+                      SettingRow(icon: "rectangle.stack.fill", color: Palette.color(2), title: T("التبويب الأول", "Start tab")) {
                           Picker("", selection: $startTab) {
-                              Text(T("البطاقات", "Cards")).tag(0)
-                              Text(T("الـAPIs", "APIs")).tag(1)
-                              Text(T("الأدوات", "Tools")).tag(2)
-                              Text(T("الإعدادات", "Settings")).tag(3)
+                              Text(T("اليوم", "Today")).tag(0)
+                              Text(T("البطاقات", "Cards")).tag(1)
+                              Text(T("الـAPIs", "APIs")).tag(2)
+                              Text(T("الأدوات", "Tools")).tag(3)
+                              Text(T("الإعدادات", "Settings")).tag(4)
                           }
                           .pickerStyle(.menu)
                       }
@@ -6002,6 +7668,10 @@ jobs:
                           ask("cards", T("مسح مدخلات البطاقات؟", "Clear the card inputs?"))
                       }
                       SettingDivider()
+                      SettingButton(icon: "clock.arrow.circlepath", color: Palette.color(5), title: T("مسح سجل النتائج", "Clear results history")) {
+                          ask("history", T("مسح سجل النتائج؟", "Clear the results history?"))
+                      }
+                      SettingDivider()
                       SettingButton(icon: "doc.on.clipboard", color: Palette.color(2), title: T("مسح سجل الحافظة", "Clear clipboard history"),
                                     subtitle: T("العناصر المثبتة تبقى", "Pinned items stay")) {
                           ask("clips", T("مسح سجل الحافظة؟", "Clear the clipboard history?"))
@@ -6022,6 +7692,11 @@ jobs:
 
               private var helpGroup: some View {
                   SettingGroup(title: T("مساعدة", "Help")) {
+                      SettingButton(icon: "info.circle.fill", color: Palette.color(0), title: T("حول ", "About ") + Brand.name,
+                                    subtitle: Brand.creditLine) {
+                          showAbout = true
+                      }
+                      SettingDivider()
                       SettingButton(icon: "book.fill", color: Palette.color(5), title: T("دليل سريع", "Quick guide"),
                                     subtitle: T("كيف تستخدم كل قسم", "How to use each section")) {
                           showGuide = true
@@ -6035,14 +7710,15 @@ jobs:
               }
 
               private var aboutFooter: some View {
-                  let info = Bundle.main.infoDictionary
-                  let version = (info?["CFBundleShortVersionString"] as? String) ?? "2.0"
-                  let build = (info?["CFBundleVersion"] as? String) ?? "1"
                   return VStack(spacing: 6) {
-                      Text(T("بطاقاتي", "My Cards"))
+                      LogoMark(size: 44)
+                      Text(Brand.name)
                           .font(.headline)
-                      Text(T("الإصدار ", "Version ") + version + " (" + build + ")")
+                      Text(T("الإصدار ", "Version ") + Brand.version + " (" + Brand.build + ")")
                           .font(.caption)
+                          .foregroundStyle(.secondary)
+                      Text(Brand.creditLine)
+                          .font(.caption2)
                           .foregroundStyle(.secondary)
                   }
                   .frame(maxWidth: .infinity)
@@ -6055,6 +7731,7 @@ jobs:
                   switch confirm {
                   case "cards": return T("مسح مدخلات البطاقات؟", "Clear the card inputs?")
                   case "clips": return T("مسح سجل الحافظة؟", "Clear the clipboard history?")
+                  case "history": return T("مسح سجل النتائج؟", "Clear the results history?")
                   case "apis": return T("حذف كل الـAPIs؟", "Delete all APIs?")
                   case "reset": return T("إعادة ضبط الإعدادات؟", "Reset all settings?")
                   default: return ""
@@ -6077,12 +7754,15 @@ jobs:
                   case "clips":
                       ClipStore.shared.clear(notes: false)
                       done(T("تم مسح سجل الحافظة", "Clipboard history cleared"))
+                  case "history":
+                      HistoryStore.shared.clear()
+                      done(T("تم مسح سجل النتائج", "Results history cleared"))
                   case "apis":
                       let all = store.items
                       for api in all { store.delete(api) }
                       done(T("تم حذف الـAPIs", "APIs deleted"))
                   case "reset":
-                      let keys = ["lang", "theme", "accent", "bg", "anim", "textSize", "haptics",
+                      let keys = ["lang", "theme", "accent", "bg", "glassFull", "splash", "history", "textSize", "haptics",
                                   "timeout", "details", "autosave", "remember", "startTab"]
                       for key in keys { defaults.removeObject(forKey: key) }
                       done(T("تمت إعادة الضبط", "Settings reset"))
@@ -6134,6 +7814,15 @@ jobs:
                       GuideItem(id: 5, icon: "photo.stack", title: T("صور و PDF", "Images & PDF"),
                                 text: T("صغّر حجم الصور أو اجمعها في ملف PDF واحد.",
                                         "Shrink photos or combine them into one PDF.")),
+                      GuideItem(id: 7, icon: "doc.viewfinder", title: T("ماسح المستندات", "Document scanner"),
+                                text: T("صوّر الورق ليتحول إلى PDF مرتب ويمكن استخراج نصه.",
+                                        "Photograph paper to get a clean PDF and pull out its text.")),
+                      GuideItem(id: 8, icon: "location.north.line.fill", title: T("القبلة والتاريخ", "Qibla & dates"),
+                                text: T("بوصلة للقبلة، ومحوّل بين التاريخ الهجري والميلادي مع حاسبة العمر.",
+                                        "A Qibla compass, plus a Hijri/Gregorian converter with an age calculator.")),
+                      GuideItem(id: 9, icon: "terminal.fill", title: T("استيراد cURL", "cURL import"),
+                                text: T("في تبويب الـAPIs اضغط استيراد ثم الصق أمر curl وسيتحول إلى API جاهز.",
+                                        "In the APIs tab tap Import and paste a curl command to get a ready API.")),
                       GuideItem(id: 6, icon: "square.and.arrow.up.fill", title: T("نسخة احتياطية", "Backup"),
                                 text: T("من الإعدادات صدّر الـAPIs كنص واحفظه، ثم استورده متى شئت أو على جهاز آخر.",
                                         "In Settings, export your APIs as text and keep it; import it any time or on another device."))
@@ -6171,10 +7860,24 @@ jobs:
             -target arm64-apple-ios16.0 \
             -swift-version 5 \
             -parse-as-library \
-            Core.swift Net.swift APIModels.swift APIViews.swift Cards.swift Tools.swift Tools2.swift Settings.swift
+            Core.swift Brand.swift Net.swift APIModels.swift APIViews.swift Curl.swift Cards.swift Today.swift Tools.swift Tools2.swift Tools3.swift Settings.swift
 
-      - name: Compile
-        timeout-minutes: 12
+      - name: Compile (optimized)
+        id: opt
+        continue-on-error: true
+        timeout-minutes: 16
+        run: |
+          mkdir -p Payload/cards.app
+          xcrun --sdk iphoneos swiftc \
+            -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -target arm64-apple-ios16.0 \
+            -swift-version 5 \
+            -parse-as-library -O -wmo \
+            Core.swift Brand.swift Net.swift APIModels.swift APIViews.swift Curl.swift Cards.swift Today.swift Tools.swift Tools2.swift Tools3.swift Settings.swift -o Payload/cards.app/cards
+
+      - name: Compile (safe fallback)
+        if: steps.opt.outcome != 'success'
+        timeout-minutes: 14
         run: |
           mkdir -p Payload/cards.app
           xcrun --sdk iphoneos swiftc \
@@ -6182,7 +7885,7 @@ jobs:
             -target arm64-apple-ios16.0 \
             -swift-version 5 \
             -parse-as-library -Onone \
-            Core.swift Net.swift APIModels.swift APIViews.swift Cards.swift Tools.swift Tools2.swift Settings.swift -o Payload/cards.app/cards
+            Core.swift Brand.swift Net.swift APIModels.swift APIViews.swift Curl.swift Cards.swift Today.swift Tools.swift Tools2.swift Tools3.swift Settings.swift -o Payload/cards.app/cards
 
       - name: Draw app icon
         run: |
@@ -6226,11 +7929,12 @@ jobs:
 
           def pixel(x, y, px):
               # background: violet to blue, cyan glow bottom right
-              c = mix((126, 78, 255), (0, 118, 255), (x + y) / 3.2 + 0.5)
-              glow = math.hypot(x - 0.75, y - 0.85)
-              c = mix(c, (40, 210, 240), (0.95 - glow) * 0.55)
+              t = (y + 1) / 2 * 0.85 + (x + 1) / 2 * 0.2
+              c = mix((118, 70, 255), (8, 12, 46), t)
+              glow = math.hypot(x - 0.8, y - 0.9)
+              c = mix(c, (40, 200, 240), (0.9 - glow) * 0.42)
               # soft top highlight
-              c = mix(c, WHITE, (-0.5 - y) * 0.18)
+              c = mix(c, WHITE, (-0.55 - y) * 0.14)
 
               # back card
               bx, by = rot(x, y, 9, 0.04, 0.0)
@@ -6300,14 +8004,14 @@ jobs:
           <dict>
               <key>CFBundleExecutable</key><string>cards</string>
               <key>CFBundleIdentifier</key><string>com.example.cards</string>
-              <key>CFBundleName</key><string>cards</string>
-              <key>CFBundleDisplayName</key><string>بطاقاتي</string>
+              <key>CFBundleName</key><string>DarkmanHub</string>
+              <key>CFBundleDisplayName</key><string>Darkman Hub</string>
               <key>CFBundleDevelopmentRegion</key><string>en</string>
               <key>CFBundleLocalizations</key>
               <array><string>en</string><string>ar</string></array>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleShortVersionString</key><string>2.0</string>
-              <key>CFBundleVersion</key><string>2</string>
+              <key>CFBundleShortVersionString</key><string>3.0</string>
+              <key>CFBundleVersion</key><string>3</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
               <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
               <key>MinimumOSVersion</key><string>16.0</string>
@@ -6320,6 +8024,8 @@ jobs:
               <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
               <key>NSCameraUsageDescription</key>
               <string>لمسح رموز QR · To scan QR codes</string>
+              <key>NSLocationWhenInUseUsageDescription</key>
+              <string>لحساب اتجاه القبلة من موقعك · To calculate the Qibla direction from your location</string>
               <key>NSPhotoLibraryAddUsageDescription</key>
               <string>لحفظ الصور والبطاقات في الألبوم · To save images and cards to Photos</string>
               <key>CFBundleIcons</key>
@@ -6339,10 +8045,10 @@ jobs:
           EOF
 
       - name: Package IPA
-        run: zip -qr cards.ipa Payload
+        run: zip -qr DarkmanHub.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v7
         with:
-          name: cards-ipa
-          path: cards.ipa
+          name: DarkmanHub-ipa
+          path: DarkmanHub.ipa
