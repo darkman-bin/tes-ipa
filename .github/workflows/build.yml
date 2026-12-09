@@ -7,6 +7,7 @@ on:
 jobs:
   build:
     runs-on: macos-26-intel
+    timeout-minutes: 20
     steps:
       - name: Write app code
         run: |
@@ -248,8 +249,16 @@ jobs:
           func unzip(_ data: Data) -> [String: Data] {
               let bytes = [UInt8](data)
               let size = bytes.count
-              func u16(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i + 1]) << 8 }
-              func u32(_ i: Int) -> Int { u16(i) | u16(i + 2) << 16 }
+              func u16(_ i: Int) -> Int {
+                  let low: Int = Int(bytes[i])
+                  let high: Int = Int(bytes[i + 1])
+                  return low + high * 256
+              }
+              func u32(_ i: Int) -> Int {
+                  let low: Int = u16(i)
+                  let high: Int = u16(i + 2)
+                  return low + high * 65536
+              }
               guard size >= 22 else { return [:] }
               var end = size - 22
               while end >= 0 && u32(end) != 0x06054b50 { end -= 1 }
@@ -263,15 +272,21 @@ jobs:
                   let packed = u32(entry + 20)
                   let unpacked = u32(entry + 24)
                   let nameLength = u16(entry + 28)
-                  let skip = u16(entry + 30) + u16(entry + 32)
+                  let extraLength: Int = u16(entry + 30)
+                  let commentLength: Int = u16(entry + 32)
                   let local = u32(entry + 42)
                   guard entry + 46 + nameLength <= size else { break }
-                  let name = String(decoding: bytes[(entry + 46)..<(entry + 46 + nameLength)], as: UTF8.self)
-                  entry += 46 + nameLength + skip
+                  let nameStart: Int = entry + 46
+                  let nameEnd: Int = nameStart + nameLength
+                  let name = String(decoding: bytes[nameStart..<nameEnd], as: UTF8.self)
+                  entry = nameEnd + extraLength + commentLength
                   guard local + 30 <= size, unpacked > 0, unpacked < 20_000_000 else { continue }
-                  let start = local + 30 + u16(local + 26) + u16(local + 28)
+                  let localName: Int = u16(local + 26)
+                  let localExtra: Int = u16(local + 28)
+                  let start: Int = local + 30 + localName + localExtra
                   guard packed > 0, start + packed <= size else { continue }
-                  let body = Array(bytes[start..<(start + packed)])
+                  let bodyEnd: Int = start + packed
+                  let body: [UInt8] = Array(bytes[start..<bodyEnd])
                   if method == 0 {
                       files[name] = Data(body)
                   } else if method == 8 {
@@ -631,7 +646,8 @@ jobs:
                   for (index, key) in keys.enumerated() {
                       if cancelled { break }
                       message = "جاري الاستيراد: \(index + 1) من \(keys.count)"
-                      let date = Date(timeIntervalSince1970: (Double(key) ?? 0) / 1000)
+                      let millis: Double = Double(key) ?? 0.0
+                      let date = Date(timeIntervalSince1970: millis / 1000.0)
                       let label = names[key] ?? ""
                       if store.samples.contains(where: { $0.date == date && $0.label == label }) {
                           skipped += 1
@@ -643,7 +659,7 @@ jobs:
                       progress = Double(index + 1) / Double(keys.count)
                   }
                   let note = skipped > 0 ? " (موجود مسبقاً: \(skipped))" : ""
-                  message = "استورد \(added) مثال" + note
+                  message = "استورد \(added) مثال\(note)"
               }
           }
 
@@ -846,22 +862,7 @@ jobs:
                           BigButton(title: "تسجيل تلقائي من فيديو", icon: "record.circle")
                       }
                       .disabled(worker.busy)
-                      Button {
-                          importing = true
-                      } label: {
-                          BigButton(title: "استيراد أمثلة الأندرويد", icon: "square.and.arrow.down")
-                      }
-                      .disabled(worker.busy)
-                      Text("اختر ملف training-iphone.zip مباشرة، بدون فك ضغط")
-                          .font(.caption)
-                          .foregroundStyle(.secondary)
-                      Button {
-                          let found = appFolderFiles()
-                          Task { await worker.importAndroid(found, store: store) }
-                      } label: {
-                          BigButton(title: "استيراد من مجلد التطبيق", icon: "folder")
-                      }
-                      .disabled(worker.busy)
+                      importButtons
                   }
                   .onChange(of: photos) { items in
                       guard !items.isEmpty else { return }
@@ -882,6 +883,25 @@ jobs:
                       }
                       .ignoresSafeArea()
                   }
+              }
+
+              @ViewBuilder private var importButtons: some View {
+                  Button {
+                      importing = true
+                  } label: {
+                      BigButton(title: "استيراد أمثلة الأندرويد", icon: "square.and.arrow.down")
+                  }
+                  .disabled(worker.busy)
+                  Text("اختر ملف training-iphone.zip مباشرة، بدون فك ضغط")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                  Button {
+                      let found = appFolderFiles()
+                      Task { await worker.importAndroid(found, store: store) }
+                  } label: {
+                      BigButton(title: "استيراد من مجلد التطبيق", icon: "folder")
+                  }
+                  .disabled(worker.busy)
               }
 
               private var chooser: some View {
@@ -1045,14 +1065,26 @@ jobs:
           }
           EOF
 
+      - name: Type check
+        timeout-minutes: 8
+        run: |
+          xcrun --sdk iphoneos swiftc -typecheck \
+            -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            -target arm64-apple-ios16.0 \
+            -swift-version 5 \
+            -parse-as-library \
+            -Xfrontend -enable-cross-import-overlays \
+            App.swift
+
       - name: Compile
+        timeout-minutes: 8
         run: |
           mkdir -p Payload/screens.app
           xcrun --sdk iphoneos swiftc \
             -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
             -target arm64-apple-ios16.0 \
             -swift-version 5 \
-            -parse-as-library -O \
+            -parse-as-library -Onone \
             -Xfrontend -enable-cross-import-overlays \
             App.swift -o Payload/screens.app/screens
 
