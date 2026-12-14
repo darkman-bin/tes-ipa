@@ -58,7 +58,9 @@ struct ToolItem: Identifiable {
             ToolItem(id: "textools", icon: "textformat.abc", color: 0,
                      title: T("أدوات النصوص", "Text tools"), subtitle: T("تشفير وتنسيق وتنظيف", "Encode, format, clean")),
             ToolItem(id: "convert", icon: "arrow.left.arrow.right", color: 7,
-                     title: T("محوّل الوحدات", "Unit converter"), subtitle: T("طول ووزن وحرارة", "Length, weight, temperature"))
+                     title: T("محوّل الوحدات", "Unit converter"), subtitle: T("طول ووزن وحرارة", "Length, weight, temperature")),
+            ToolItem(id: "todos", icon: "checklist", color: 4,
+                     title: T("المهام", "Todos"), subtitle: T("قائمة مهام سريعة", "Quick task list"))
         ]
     }
 }
@@ -233,6 +235,7 @@ enum ToolRouter {
         case "password": PasswordTool()
         case "textools": TextUtilsTool()
         case "convert": ConverterTool()
+        case "todos": TodosTool()
         default:
             if id.hasPrefix("snip:") {
                 SnippetDetail(snippetID: UUID(uuidString: String(id.dropFirst(5))) ?? UUID())
