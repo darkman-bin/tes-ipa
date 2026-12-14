@@ -8469,6 +8469,18 @@ jobs:
               }
           }
 
+          /// Looks for real tokens (long random tails), so source code that merely mentions a prefix is not flagged.
+          enum TokenScan {
+              private static let regex: NSRegularExpression? = try? NSRegularExpression(
+                  pattern: "(github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{30,})")
+
+              static func found(in text: String) -> Bool {
+                  guard let expression = regex else { return false }
+                  let range = NSRange(location: 0, length: (text as NSString).length)
+                  return expression.firstMatch(in: text, options: [], range: range) != nil
+              }
+          }
+
           struct PendingUpdate: Identifiable {
               let id = UUID()
               let name: String
@@ -8655,7 +8667,7 @@ jobs:
                   if !text.contains("jobs:") || !text.contains("runs-on") {
                       problems.append(T("هذا مو ملف workflow صالح", "This is not a valid workflow file"))
                   }
-                  if text.contains("github_pat_") || text.contains("ghp_") || text.contains("gho_") {
+                  if TokenScan.found(in: text) {
                       problems.append(T("الملف يحتوي توكن. GitHub يلغيه تلقائياً إذا انرفع", "The file contains a token. GitHub revokes it automatically once pushed"))
                   }
                   if !text.contains("upload-artifact") {
@@ -9608,7 +9620,7 @@ jobs:
               <key>CFBundleLocalizations</key>
               <array><string>en</string><string>ar</string></array>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleShortVersionString</key><string>3.1</string>
+              <key>CFBundleShortVersionString</key><string>3.1.2</string>
               <key>CFBundleVersion</key><string>3</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
               <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
