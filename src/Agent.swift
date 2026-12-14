@@ -194,6 +194,11 @@ enum AgentTools {
                          ["title", "code"]))
         list.append(tool("copy_to_clipboard", "Copy text to the phone clipboard.",
                          ["text": prop("string", "Text")], ["text"]))
+        list.append(tool("open_in_app", "Take the user to a screen inside the app: a tab (today, agent, apis, tools, settings), any tool by its name, or a settings section like settings:appearance, settings:permissions, settings:colors. Call list_app_screens first if you are not sure of the exact name.",
+                         ["screen": prop("string", "Screen code or name, for example prayer, qr, settings:permissions, tools")],
+                         ["screen"]))
+        list.append(tool("list_app_screens", "List every screen of the app the agent can open, with its code. Use it before open_in_app when the user's words are vague.",
+                         [:]))
         // App source code (GitHub repository)
         list.append(tool("repo_list_files", "List text files of the app repository (the app's own source code lives in src/).",
                          ["prefix": prop("string", "Optional folder prefix, for example src/")]))
@@ -243,6 +248,8 @@ enum AgentTools {
         case "search_my_notes": return T("بحث في ملاحظاتي", "Search my notes")
         case "save_snippet": return T("حفظ مقتطف", "Save snippet")
         case "copy_to_clipboard": return T("نسخ", "Copy")
+        case "open_in_app": return T("فتح شاشة", "Open a screen")
+        case "list_app_screens": return T("شاشات التطبيق", "App screens")
         case "repo_list_files": return T("ملفات الريبو", "Repo files")
         case "repo_read_file": return T("قراءة ملف", "Read file")
         case "repo_search": return T("بحث في الكود", "Search code")
@@ -264,6 +271,7 @@ enum AgentTools {
         if name.contains("build") { return "hammer.fill" }
         switch name {
         case "http_request", "run_saved_api", "list_saved_apis": return "network"
+        case "open_in_app", "list_app_screens": return "arrow.up.forward.app.fill"
         case "run_javascript": return "terminal.fill"
         case "json_query": return "curlybraces"
         case "prayer_times": return "moon.stars.fill"
@@ -833,6 +841,8 @@ final class AgentModel: ObservableObject {
             UIPasteboard.general.string = AgentText.str(input, "text")
             Haptics.success()
             return AgentOutcome(text: "Copied.")
+        case "open_in_app": return openInApp(input)
+        case "list_app_screens": return listScreens()
         case "repo_list_files", "repo_read_file", "repo_search", "repo_edit_file", "repo_write_file",
              "repo_delete_file", "repo_pending_changes", "repo_discard_changes", "repo_commit_and_build":
             return await repoTool(name, input)
@@ -842,6 +852,28 @@ final class AgentModel: ObservableObject {
         default:
             return AgentOutcome(text: "Unknown tool " + name, isError: true)
         }
+    }
+
+    // MARK: In-app navigation
+
+    @MainActor
+    private func openInApp(_ input: JDict) -> AgentOutcome {
+        let asked = AgentText.str(input, "screen").trimmed
+        if asked.isEmpty {
+            return AgentOutcome(text: "screen is empty. Use list_app_screens to see the codes.", isError: true)
+        }
+        guard let target = NavCatalog.target(asked) else {
+            let hint = NavCatalog.match(asked).map { " Maybe you mean " + $0.id + "?" } ?? ""
+            return AgentOutcome(text: "No screen matches \"" + asked + "\"." + hint
+                                + " Use list_app_screens for the full list.", isError: true)
+        }
+        NavDriver.shared.submit(target.id)
+        return AgentOutcome(text: "Opened " + target.id + " (" + target.en + "). The user is looking at it now.")
+    }
+
+    @MainActor
+    private func listScreens() -> AgentOutcome {
+        return AgentOutcome(text: NavCatalog.listing())
     }
 
     private func httpRequest(_ input: JDict) async -> AgentOutcome {

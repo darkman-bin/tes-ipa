@@ -10,6 +10,29 @@ import CoreImage.CIFilterBuiltins
 
 // MARK: - Hub
 
+/// Where an agent navigation request belongs.
+enum NavLane {
+    case today
+    case tools
+    case settings
+    case none
+
+    static func lane(tab: Int) -> NavLane {
+        switch tab {
+        case NavCatalog.todayTab: return .today
+        case NavCatalog.toolsTab: return .tools
+        case NavCatalog.settingsTab: return .settings
+        default: return .none
+        }
+    }
+
+    /// Tab that owns the given agent route.
+    static func tab(for id: String) -> Int {
+        if let target = NavCatalog.target(id) { return target.tab }
+        return NavCatalog.toolsTab
+    }
+}
+
 struct ToolItem: Identifiable {
     let id: String
     let icon: String
@@ -73,6 +96,8 @@ struct ToolSection: Identifiable {
 struct ToolsScreen: View {
     private let items: [ToolItem] = ToolItem.all()
     @State private var query = ""
+    @State private var path: [String] = []
+    @ObservedObject private var nav = NavDriver.shared
 
     private static let groups: [(String, [String])] = [
         ("dev", ["deploy", "studio", "json", "codec", "jsplay", "snippets"]),
@@ -113,7 +138,7 @@ struct ToolsScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack {
                 BackgroundView()
                 ScrollView {
@@ -147,6 +172,28 @@ struct ToolsScreen: View {
                 destination(id)
             }
         }
+        .onChange(of: nav.request) { request in
+            applyNav(request)
+        }
+        .onAppear {
+            // The tab may be created after the request arrived (tab switch), so catch it here too.
+            applyNav(nav.request)
+        }
+    }
+
+    private func applyNav(_ request: String?) {
+        guard let id = request else { return }
+        let lane = NavLane.lane(tab: NavLane.tab(for: id))
+        if lane == .tools {
+            if let route = NavCatalog.target(id)?.route {
+                path = [route]
+            } else if id == "tools" {
+                path = []
+            }
+            nav.consume(id)
+            return
+        }
+        if lane == .none && !path.isEmpty { path = [] }
     }
 
     private var searchField: some View {

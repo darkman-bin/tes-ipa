@@ -750,6 +750,7 @@ struct RootView: View {
     @AppStorage("glassFull") private var glassFull = false
     @State private var tab = Prefs.int("startTab", 0)
     @State private var showSplash = Prefs.bool("splash", true)
+    @ObservedObject private var nav = NavDriver.shared
 
     private var scheme: ColorScheme? {
         if theme == "light" { return ColorScheme.light }
@@ -799,6 +800,7 @@ struct TextScale: ViewModifier {
 struct MainTabs: View {
     @Binding var tab: Int
     @StateObject private var apiStore = APIStore()
+    @ObservedObject private var nav = NavDriver.shared
 
     var body: some View {
         TabView(selection: $tab) {
@@ -819,5 +821,13 @@ struct MainTabs: View {
                 .tag(4)
         }
         .environmentObject(apiStore)
+        .onChange(of: nav.request) { request in
+            guard let id = request else { return }
+            let target = NavCatalog.target(id)
+            let wanted = target?.tab ?? NavCatalog.toolsTab
+            if tab != wanted {
+                withAnimation(.easeInOut(duration: 0.22)) { tab = wanted }
+            }
+        }
     }
 }
