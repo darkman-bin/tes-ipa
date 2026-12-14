@@ -37,11 +37,14 @@ enum AISettings {
     }
 
     static var model: String {
+        if AIEndpoint.isCustom { return AIEndpoint.customModel }
         let saved = Prefs.string("ai.model", models[0]).trimmed
         return saved.isEmpty ? models[0] : saved
     }
 
+    /// The key of the service in use (Anthropic or the custom provider).
     static var apiKey: String {
+        if AIEndpoint.isCustom { return AIEndpoint.customKey }
         return KeychainStore.read("ai.key").trimmed
     }
 
@@ -110,6 +113,17 @@ enum ClaudeClient {
         var list: [[String: String]] = []
         for message in messages where !message.text.trimmed.isEmpty {
             list.append(["role": message.role, "content": message.text])
+        }
+        if AIEndpoint.isCustom {
+            var plain: JDict = ["max_tokens": maxTokens, "messages": list]
+            if !system.isEmpty { plain["system"] = system }
+            let reply = try await LLM.send(plain, timeout: 180)
+            var text = ""
+            for block in (reply["content"] as? [JDict]) ?? [] where (block["type"] as? String) == "text" {
+                text += (block["text"] as? String) ?? ""
+            }
+            onText(text)
+            return text
         }
         var payload: [String: Any] = [
             "model": AISettings.model,
@@ -242,7 +256,7 @@ enum AIEngine {
         switch provider {
         case .claude:
             if AISettings.apiKey.isEmpty {
-                return T("أضف مفتاح Claude من إعدادات الذكاء", "Add your Claude key in the AI settings")
+                return T("أضف المفتاح من إعدادات الذكاء", "Add your key in the AI settings")
             }
             return nil
         case .device:
@@ -253,7 +267,7 @@ enum AIEngine {
 
     static var label: String {
         switch provider {
-        case .claude: return "Claude · " + AISettings.model
+        case .claude: return AIEndpoint.serviceName + " · " + AISettings.model
         case .device: return T("على الجهاز", "On-device")
         }
     }
@@ -535,9 +549,6 @@ struct AIQuickPanel: View {
 
 struct AISettingsSheet: View {
     @AppStorage("ai.provider") private var providerRaw = "claude"
-    @AppStorage("ai.model") private var model = "claude-sonnet-5-5"
-    @State private var key = ""
-    @State private var loaded = false
 
     private var providerBinding: Binding<String> {
         return Binding<String>(
@@ -545,17 +556,8 @@ struct AISettingsSheet: View {
             set: { value in providerRaw = value })
     }
 
-    private var modelOptions: [String] {
-        var list = AISettings.models
-        if !list.contains(model) { list.append(model) }
-        return list
-    }
-
     var body: some View {
-        SheetPage(title: T("إعدادات الذكاء", "AI settings"),
-                  saveTitle: T("حفظ", "Save"),
-                  canSave: true,
-                  onSave: { AISettings.saveKey(key) }) {
+        SheetPage(title: T("إعدادات الذكاء", "AI settings")) {
             VStack(alignment: .leading, spacing: 12) {
                 MenuPicker(title: T("المصدر", "Provider"),
                            options: AIProvider.allCases.map { $0.rawValue },
@@ -564,27 +566,12 @@ struct AISettingsSheet: View {
                            },
                            selection: providerBinding)
                 if providerRaw == AIProvider.claude.rawValue {
-                    MenuPicker(title: T("الموديل", "Model"),
-                               options: modelOptions,
-                               label: { (value: String) -> String in AISettings.modelLabel(value) },
-                               selection: $model)
-                    FieldBox(title: T("مفتاح Claude API", "Claude API key"), icon: "key.fill", text: $key,
-                             placeholder: "sk-ant-…", secure: true, mono: true)
-                    Text(T("تجيب المفتاح من console.anthropic.com. يُحفظ في سلسلة المفاتيح على جهازك فقط، والاستهلاك يُحسب على حسابك.",
-                           "Get the key from console.anthropic.com. It is stored in your device keychain only, and usage is billed to your account."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    AIEndpointSection()
                 } else {
                     deviceStatus
                 }
             }
             .panel()
-        }
-        .onAppear {
-            if !loaded {
-                key = AISettings.apiKey
-                loaded = true
-            }
         }
     }
 

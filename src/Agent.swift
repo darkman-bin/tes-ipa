@@ -543,17 +543,12 @@ final class AgentModel: ObservableObject {
     }
 
     private func call() async throws -> JDict {
-        let key = AISettings.apiKey
-        if key.isEmpty {
-            throw AIFailure(message: T("ما في مفتاح Claude. أضفه من ⚙ في أعلى الشاشة", "No Claude key. Add it from ⚙ at the top"))
-        }
-        guard let url = URL(string: "https://api.anthropic.com/v1/messages") else {
-            throw AIFailure(message: "URL")
+        if AISettings.apiKey.isEmpty {
+            throw AIFailure(message: T("ما في مفتاح. أضفه من ⚙ في أعلى الشاشة", "No key. Add it from ⚙ at the top"))
         }
         let systemBlock: JDict = ["type": "text", "text": AgentPrompts.system(mode: mode),
                                   "cache_control": ["type": "ephemeral"]]
         var payload: JDict = [
-            "model": AISettings.model,
             "max_tokens": 16000,
             "system": [systemBlock],
             "tools": AgentTools.all,
@@ -562,44 +557,7 @@ final class AgentModel: ObservableObject {
         if Prefs.bool("agent.thinking", true) {
             payload["thinking"] = ["type": "adaptive"]
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 600
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        request.setValue("application/json", forHTTPHeaderField: "content-type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        var lastError: Error? = nil
-        for attempt in 0..<3 {
-            if attempt > 0 {
-                try await Task.sleep(nanoseconds: UInt64(attempt) * 4_000_000_000)
-            }
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if status == 200 {
-                    guard let object = try JSONSerialization.jsonObject(with: data) as? JDict else {
-                        throw AIFailure(message: T("رد غير مفهوم", "Unreadable reply"))
-                    }
-                    return object
-                }
-                let body = String(decoding: data, as: UTF8.self)
-                let failure = AIFailure(message: ClaudeClient.explain(status, body))
-                if status == 429 || status == 529 || status >= 500 {
-                    lastError = failure
-                    continue
-                }
-                throw failure
-            } catch let failure as AIFailure {
-                throw failure
-            } catch {
-                if Task.isCancelled { throw error }
-                lastError = AIFailure(message: T("تعذر الاتصال بالإنترنت", "Could not reach the network"))
-            }
-        }
-        if let failure = lastError { throw failure }
-        throw AIFailure(message: T("فشل الطلب", "The request failed"))
+        return try await LLM.send(payload)
     }
 
     private func loop() async {
@@ -1320,7 +1278,7 @@ struct AgentScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(T("الوكيل", "Agent"))
                         .font(.system(size: 26, weight: .heavy, design: .rounded))
-                    Text(AISettings.apiKey.isEmpty ? T("أضف مفتاح Claude للبدء", "Add a Claude key to start") : AISettings.modelLabel(AISettings.model))
+                    Text(AISettings.apiKey.isEmpty ? T("أضف المفتاح للبدء", "Add a key to start") : AIEndpoint.serviceName + " · " + AISettings.modelLabel(AISettings.model))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -1369,7 +1327,7 @@ struct AgentScreen: View {
                 Button {
                     showSettings = true
                 } label: {
-                    Label(T("أضف مفتاح Claude", "Add a Claude key"), systemImage: "key.fill")
+                    Label(T("أضف المفتاح", "Add a key"), systemImage: "key.fill")
                 }
                 .buttonStyle(PrimaryButtonStyle(compact: true))
             }
@@ -1640,35 +1598,23 @@ struct AgentApprovalCard: View {
 
 struct AgentSettingsSheet: View {
     @ObservedObject private var model = AgentModel.shared
-    @AppStorage("ai.model") private var aiModel = "claude-sonnet-5-5"
     @AppStorage("agent.thinking") private var thinking = true
     @AppStorage("agent.autoCommit") private var autoCommit = false
-    @State private var key = ""
-    @State private var loaded = false
-
-    private var modelOptions: [String] {
-        var list = AISettings.models
-        if !list.contains(aiModel) { list.append(aiModel) }
-        return list
-    }
 
     var body: some View {
-        SheetPage(title: T("إعدادات الوكيل", "Agent settings"),
-                  saveTitle: T("حفظ", "Save"),
-                  canSave: true,
-                  onSave: { AISettings.saveKey(key) }) {
+        SheetPage(title: T("إعدادات الوكيل", "Agent settings")) {
             VStack(alignment: .leading, spacing: 12) {
-                FieldBox(title: T("مفتاح Claude API", "Claude API key"), icon: "key.fill", text: $key,
-                         placeholder: "sk-ant-…", secure: true, mono: true)
-                MenuPicker(title: T("الموديل", "Model"), options: modelOptions,
-                           label: { (value: String) -> String in AISettings.modelLabel(value) },
-                           selection: $aiModel)
+                SectionLabel(title: T("الخدمة", "Service"), icon: "network")
+                AIEndpointSection()
+            }
+            .panel()
+            VStack(alignment: .leading, spacing: 12) {
                 Toggle(T("تفكير عميق", "Deep thinking"), isOn: $thinking)
                     .font(.subheadline.weight(.semibold))
                 Toggle(T("رفع الكود بدون سؤالي", "Commit code without asking me"), isOn: $autoCommit)
                     .font(.subheadline.weight(.semibold))
-                Text(T("الوكيل يحتاج Claude (نموذج الجهاز ما يدعم الأدوات). المفتاح محفوظ في سلسلة المفاتيح، والاستهلاك على حسابك. وضع المطوّر يستهلك أكثر.",
-                       "The agent needs Claude (the on-device model cannot use tools). The key stays in the keychain and usage is billed to you. Developer mode uses more."))
+                Text(T("الوكيل يحتاج خدمة تدعم الأدوات (tool use). نموذج الجهاز ما يدعمها. وضع المطوّر يستهلك أكثر.",
+                       "The agent needs a service that supports tool use; the on-device model does not. Developer mode uses more."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1680,12 +1626,6 @@ struct AgentSettingsSheet: View {
                     .foregroundStyle(.secondary)
             }
             .panel()
-        }
-        .onAppear {
-            if !loaded {
-                key = AISettings.apiKey
-                loaded = true
-            }
         }
     }
 }

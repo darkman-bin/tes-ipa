@@ -222,6 +222,8 @@ struct ChangeItem: Identifiable {
 struct AboutSheet: View {
     private var changes: [ChangeItem] {
         return [
+            ChangeItem(id: 21, icon: "network",
+                       text: T("مزوّد ذكاء مخصص (مثل MiraiAPI) بصيغة Anthropic أو OpenAI مع اختبار الاتصال", "A custom AI provider (such as MiraiAPI) in Anthropic or OpenAI format, with a connection test")),
             ChangeItem(id: 20, icon: "chevron.left.forwardslash.chevron.right",
                        text: T("أيقونة </> جديدة و7 تصاميم تختار منها من الإعدادات، وشاشة بداية جديدة", "A new </> icon, 7 designs to choose from in Settings, and a new splash screen")),
             ChangeItem(id: 19, icon: "paintbrush.pointed.fill",
