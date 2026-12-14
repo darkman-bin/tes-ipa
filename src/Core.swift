@@ -786,8 +786,8 @@ struct MainTabs: View {
             TodayScreen(go: { (index: Int) -> Void in tab = index })
                 .tabItem { Label(T("اليوم", "Today"), systemImage: "sun.max.fill") }
                 .tag(0)
-            CardsHub()
-                .tabItem { Label(T("البطاقات", "Cards"), systemImage: "wand.and.stars") }
+            AgentScreen()
+                .tabItem { Label(T("الوكيل", "Agent"), systemImage: "sparkles") }
                 .tag(1)
             APIsScreen()
                 .tabItem { Label(T("الـAPIs", "APIs"), systemImage: "curlybraces") }

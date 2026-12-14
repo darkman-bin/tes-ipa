@@ -114,6 +114,12 @@ struct ChangeItem: Identifiable {
 struct AboutSheet: View {
     private var changes: [ChangeItem] {
         return [
+            ChangeItem(id: 18, icon: "sparkles",
+                       text: T("الوكيل: يستخدم أدوات التطبيق بنفسه من طلب واحد بالعربي", "The agent: uses the app's tools by itself from one request")),
+            ChangeItem(id: 17, icon: "hammer.fill",
+                       text: T("وضع المطوّر: الوكيل يعدّل كود التطبيق ويبنيه ويصلح أخطاءه", "Developer mode: the agent edits the app's code, builds it and fixes its errors")),
+            ChangeItem(id: 16, icon: "camera.viewfinder",
+                       text: T("عين الذكاء: أرسل صورة أو لقطة شاشة والوكيل يقرأها", "AI vision: send a photo or screenshot and the agent reads it")),
             ChangeItem(id: 15, icon: "chevron.left.forwardslash.chevron.right",
                        text: T("استوديو الكود: عدّل الكود وارفعه وابنِ التطبيق من الجوال", "Code studio: edit the code, commit it and build the app from the phone")),
             ChangeItem(id: 14, icon: "sparkles",

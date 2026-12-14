@@ -150,6 +150,13 @@ final class StudioStore: ObservableObject {
         return set.sorted()
     }
 
+    /// The text as it is in the repository (before local edits), if it was loaded.
+    func baseText(_ path: String) -> String? {
+        return originals[path]
+    }
+
+    var headCommit: String { return headSHA }
+
     func currentText(_ path: String) -> String? {
         if let text = edits[path] { return text }
         return originals[path]

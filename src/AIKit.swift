@@ -63,7 +63,7 @@ enum AISettings {
 
 @MainActor
 enum ClaudeClient {
-    private static func explain(_ code: Int, _ body: String) -> String {
+    static func explain(_ code: Int, _ body: String) -> String {
         var detail = ""
         if let data = body.data(using: .utf8),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

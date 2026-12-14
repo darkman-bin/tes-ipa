@@ -76,6 +76,7 @@ enum DeployConfig {
 // MARK: - GitHub models
 
 struct GHCommit: Decodable {
+    let id: String?
     let message: String?
 }
 
@@ -91,6 +92,7 @@ struct GHRun: Decodable, Identifiable {
     let run_started_at: String?
     let html_url: String?
     let event: String?
+    let head_sha: String?
 }
 
 struct GHRunsResponse: Decodable {

@@ -801,33 +801,6 @@ enum Templates {
         return api
     }
 
-    static func card() -> APIDef {
-        var api = APIDef()
-        api.name = T("بطاقة ترحيب", "Welcome card")
-        api.icon = "sparkles"
-        api.colorIndex = 5
-        api.url = "https://api-streamline.vercel.app/cardwelcome"
-        api.fields = [
-            field("profile", T("رابط الصورة الشخصية", "Profile image link"), kind: "url", required: true),
-            field("bg", T("رابط الخلفية", "Background link"), kind: "url", required: true),
-            field("toptext", T("النص العلوي", "Top text"), value: T("أهلاً وسهلاً", "Welcome")),
-            field("username", T("الاسم", "Name"), value: T("اسمك هنا", "Your name")),
-            field("member", T("العبارة", "Phrase"), value: T("نورتنا", "Glad to have you"))
-        ]
-        return api
-    }
-
-    static func question() -> APIDef {
-        var api = APIDef()
-        api.name = T("سؤال عشوائي", "Random question")
-        api.icon = "text.bubble.fill"
-        api.colorIndex = 0
-        api.url = "https://api-streamline.vercel.app/qs"
-        api.outputType = "text"
-        api.outputPath = "result"
-        return api
-    }
-
     static func github() -> APIDef {
         var api = APIDef()
         api.name = T("مثال: مستخدم GitHub", "Example: GitHub user")
@@ -868,6 +841,6 @@ enum Templates {
     }
 
     static func all() -> [APIDef] {
-        return [banner(), card(), question(), github(), script()]
+        return [banner(), github(), script()]
     }
 }

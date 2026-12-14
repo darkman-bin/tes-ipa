@@ -307,7 +307,7 @@ struct SettingsScreen: View {
             SettingRow(icon: "rectangle.stack.fill", color: Palette.color(2), title: T("التبويب الأول", "Start tab")) {
                 Picker("", selection: $startTab) {
                     Text(T("اليوم", "Today")).tag(0)
-                    Text(T("البطاقات", "Cards")).tag(1)
+                    Text(T("الوكيل", "Agent")).tag(1)
                     Text(T("الـAPIs", "APIs")).tag(2)
                     Text(T("الأدوات", "Tools")).tag(3)
                     Text(T("الإعدادات", "Settings")).tag(4)
@@ -333,10 +333,6 @@ struct SettingsScreen: View {
             SettingButton(icon: "square.and.arrow.down.fill", color: Palette.color(3), title: T("استيراد APIs", "Import APIs"),
                           subtitle: T("الصق نصاً صدّرته سابقاً", "Paste text you exported before")) {
                 showImport = true
-            }
-            SettingDivider()
-            SettingButton(icon: "gearshape.arrow.triangle.2.circlepath", color: Palette.color(4), title: T("مسح مدخلات البطاقات", "Clear card inputs")) {
-                ask("cards", T("مسح مدخلات البطاقات؟", "Clear the card inputs?"))
             }
             SettingDivider()
             SettingButton(icon: "clock.arrow.circlepath", color: Palette.color(5), title: T("مسح سجل النتائج", "Clear results history")) {
@@ -400,7 +396,6 @@ struct SettingsScreen: View {
 
     private var confirmTitle: String {
         switch confirm {
-        case "cards": return T("مسح مدخلات البطاقات؟", "Clear the card inputs?")
         case "clips": return T("مسح سجل الحافظة؟", "Clear the clipboard history?")
         case "history": return T("مسح سجل النتائج؟", "Clear the results history?")
         case "apis": return T("حذف كل الـAPIs؟", "Delete all APIs?")
@@ -417,11 +412,6 @@ struct SettingsScreen: View {
     private func performConfirmed() {
         let defaults = UserDefaults.standard
         switch confirm {
-        case "cards":
-            for key in ["profile", "background", "topText", "username", "member", "bannerUID"] {
-                defaults.removeObject(forKey: key)
-            }
-            done(T("تم مسح مدخلات البطاقات", "Card inputs cleared"))
         case "clips":
             ClipStore.shared.clear(notes: false)
             done(T("تم مسح سجل الحافظة", "Clipboard history cleared"))
@@ -467,9 +457,9 @@ struct GuideItem: Identifiable {
 struct GuideSheet: View {
     private var items: [GuideItem] {
         return [
-            GuideItem(id: 0, icon: "wand.and.stars", title: T("البطاقات", "Cards"),
-                      text: T("اصنع بطاقة ترحيب أو بانر أو اسحب بطاقة أسئلة. كلها تعمل عبر الـAPIs الجاهزة.",
-                              "Make a welcome card or a banner, or swipe through questions. All of them run on ready-made APIs.")),
+            GuideItem(id: 0, icon: "sparkles", title: T("الوكيل", "Agent"),
+                      text: T("اكتب طلبك بالعربي أو أرسل صورة، والوكيل يستخدم أدوات التطبيق بنفسه. في وضع المطوّر يعدّل كود التطبيق ويبنيه ويصلح أخطاءه.",
+                              "Type a request or send a photo and the agent uses the app's tools itself. In developer mode it edits the app's code, builds it and fixes its errors.")),
             GuideItem(id: 1, icon: "curlybraces", title: T("الـAPIs", "APIs"),
                       text: T("أضف أي API بنفسك: الرابط، الحقول، الشروط، وطريقة عرض النتيجة. استخدم القوالب للبدء، وجافاسكربت للحالات المتقدمة.",
                               "Add any API yourself: the link, fields, conditions and how the result looks. Start from a template; use JavaScript for advanced cases.")),
