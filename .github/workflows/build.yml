@@ -8413,15 +8413,14 @@ jobs:
                   if method != 8 { return nil }
                   if size == 0 { return Data() }
                   if size > 400_000_000 { return nil }
-                  var out = [UInt8](repeating: 0, count: size)
+                  let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: size)
+                  defer { dst.deallocate() }
                   let written: Int = b.withUnsafeBufferPointer { (src: UnsafeBufferPointer<UInt8>) -> Int in
-                      return out.withUnsafeMutableBufferPointer { (dst: UnsafeMutableBufferPointer<UInt8>) -> Int in
-                          guard let from = src.baseAddress, let to = dst.baseAddress else { return 0 }
-                          return compression_decode_buffer(to, size, from + start, compSize, nil, COMPRESSION_ZLIB)
-                      }
+                      guard let from = src.baseAddress else { return 0 }
+                      return compression_decode_buffer(dst, size, from + start, compSize, nil, COMPRESSION_ZLIB)
                   }
                   if written != size { return nil }
-                  return Data(out)
+                  return Data(bytes: dst, count: size)
               }
           }
 
@@ -9454,7 +9453,7 @@ jobs:
       - name: Type check
         timeout-minutes: 10
         run: |
-          xcrun --sdk iphoneos swiftc -typecheck \
+          xcrun --sdk iphoneos swiftc -typecheck -continue-building-after-errors \
             -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
             -target arm64-apple-ios16.0 \
             -swift-version 5 \
