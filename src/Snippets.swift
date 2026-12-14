@@ -219,7 +219,7 @@ struct SnippetsTool: View {
                         NavigationLink(value: "snip:" + item.id.uuidString) {
                             SnippetRow(item: item)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressStyle())
                     }
                 }
             }
@@ -319,7 +319,7 @@ struct SnippetDetail: View {
                         .padding(.vertical, 14)
                         .tintFill(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .simultaneousGesture(TapGesture().onEnded {
                     UserDefaults.standard.set(item.code, forKey: "js.draft")
                 })

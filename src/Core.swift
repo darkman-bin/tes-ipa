@@ -169,7 +169,7 @@ struct GlassModifier: ViewModifier {
 
     private var edge: LinearGradient {
         if scheme == .dark {
-            return LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.05)],
+            return LinearGradient(colors: [Color.white.opacity(0.26), Color.white.opacity(0.04)],
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
         }
         return LinearGradient(colors: [Color.white.opacity(0.95), Color.black.opacity(0.10)],
@@ -242,6 +242,8 @@ struct BackgroundView: View {
             if style == "gradient" { sweep }
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var glow: some View {
@@ -293,6 +295,17 @@ struct PrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Content(configuration: configuration, compact: compact)
+    }
+}
+
+/// Plain look with a light press response. Cheap: only scale and opacity.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -369,11 +382,13 @@ struct ScreenHeader: View {
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 8)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -461,8 +476,10 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 34, weight: .semibold))
                 .foregroundStyle(.tint)
+                .frame(width: 76, height: 76)
+                .background(Circle().fill(Color.primary.opacity(0.06)))
             Text(title).font(.headline)
             Text(text)
                 .font(.footnote)
@@ -607,6 +624,7 @@ struct ToolPage<Content: View>: View {
                 .padding(.top, 8)
                 .padding(.bottom, 30)
             }
+            .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle(title)
@@ -635,6 +653,7 @@ struct SheetPage<Content: View>: View {
                     .padding(.top, 8)
                     .padding(.bottom, 40)
                 }
+                .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle(title)

@@ -94,7 +94,7 @@ struct APIsScreen: View {
         NavigationLink(value: api.id) {
             APIRow(api: api, showChevron: true, favorite: store.isFavorite(api))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .contextMenu {
             Button { store.toggleFavorite(api) } label: {
                 Label(store.isFavorite(api) ? T("إزالة من المفضلة", "Remove favorite") : T("إضافة للمفضلة", "Add to favorites"),
@@ -185,7 +185,7 @@ struct TemplatesSheet: View {
                 Button { onPick(api) } label: {
                     APIRow(api: api, showChevron: false)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
     }
@@ -633,7 +633,7 @@ struct MiniButton: View {
                 .frame(width: 30, height: 30)
                 .background(Color.primary.opacity(0.07), in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -790,7 +790,7 @@ struct APIEditor: View {
                 .frame(height: 38)
                 .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private var colorPicker: some View {
@@ -813,7 +813,7 @@ struct APIEditor: View {
                 .frame(width: 28, height: 28)
                 .overlay(Circle().strokeBorder(Color.primary, lineWidth: selected ? 2.5 : 0).padding(-4))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private var requestCard: some View {
@@ -875,7 +875,7 @@ struct APIEditor: View {
                     Spacer(minLength: 0)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             MiniButton(symbol: "chevron.up") { moveField(field, by: -1) }
             MiniButton(symbol: "chevron.down") { moveField(field, by: 1) }
             MiniButton(symbol: "trash", color: Color.red) {
@@ -969,7 +969,7 @@ struct APIEditor: View {
                     Spacer(minLength: 0)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             MiniButton(symbol: "chevron.up") { moveRule(rule, by: -1) }
             MiniButton(symbol: "chevron.down") { moveRule(rule, by: 1) }
             MiniButton(symbol: "trash", color: Color.red) {
@@ -1159,6 +1159,6 @@ struct RuleEditor: View {
                 .padding(.vertical, 9)
                 .background(selected ? color : color.opacity(0.15), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }

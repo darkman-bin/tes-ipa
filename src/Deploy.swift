@@ -1075,7 +1075,7 @@ struct UpdateBanner: View {
                 .padding(14)
                 .glass(20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         }
     }
 }
@@ -1174,7 +1174,7 @@ struct DeployTool: View {
                     .foregroundStyle(.white)
                     .tintFill(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         }
         .panel()
     }
@@ -1238,7 +1238,7 @@ struct DeployTool: View {
                     } label: {
                         BuildRunRow(run: run)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
         }
@@ -1266,7 +1266,7 @@ struct DeployTool: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             if showSettings {
                 Text(tokenNote)
                     .font(.footnote)

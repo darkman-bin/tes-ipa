@@ -1363,7 +1363,7 @@ struct AgentScreen: View {
                     .padding(12)
                     .glass(14)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
             if AISettings.apiKey.isEmpty {
                 Button {
@@ -1555,7 +1555,7 @@ struct AgentItemView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             if !item.images.isEmpty {
                 ForEach(0..<item.images.count, id: \.self) { index in
                     Image(uiImage: item.images[index])

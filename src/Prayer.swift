@@ -632,6 +632,6 @@ struct PrayerCard: View {
                 .glass(20)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }

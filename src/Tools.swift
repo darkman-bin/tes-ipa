@@ -63,8 +63,54 @@ struct ToolItem: Identifiable {
     }
 }
 
+struct ToolSection: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let items: [ToolItem]
+}
+
 struct ToolsScreen: View {
     private let items: [ToolItem] = ToolItem.all()
+    @State private var query = ""
+
+    private static let groups: [(String, [String])] = [
+        ("dev", ["deploy", "studio", "json", "codec", "jsplay", "snippets"]),
+        ("ai", ["ai", "voice", "text", "scan"]),
+        ("daily", ["prayer", "qibla", "dates", "clip"])
+    ]
+
+    private func sectionTitle(_ id: String) -> (String, String) {
+        switch id {
+        case "dev": return (T("التطوير", "Development"), "chevron.left.forwardslash.chevron.right")
+        case "ai": return (T("الذكاء والصوت والنص", "AI, voice & text"), "sparkles")
+        case "daily": return (T("يومي", "Daily"), "sun.max.fill")
+        default: return (T("أدوات عامة", "Utilities"), "wrench.and.screwdriver.fill")
+        }
+    }
+
+    private var sections: [ToolSection] {
+        var used = Set<String>()
+        var out: [ToolSection] = []
+        for group in ToolsScreen.groups {
+            let found = group.1.compactMap { id in items.first(where: { $0.id == id }) }
+            for item in found { used.insert(item.id) }
+            if found.isEmpty { continue }
+            let head = sectionTitle(group.0)
+            out.append(ToolSection(id: group.0, title: head.0, icon: head.1, items: found))
+        }
+        let rest = items.filter { !used.contains($0.id) }
+        if !rest.isEmpty {
+            let head = sectionTitle("other")
+            out.append(ToolSection(id: "other", title: head.0, icon: head.1, items: rest))
+        }
+        return out
+    }
+
+    private var matches: [ToolItem] {
+        let needle = query.trimmed.lowercased()
+        return items.filter { ($0.title + " " + $0.subtitle).lowercased().contains(needle) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -73,13 +119,28 @@ struct ToolsScreen: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         ScreenHeader(title: T("الأدوات", "Tools"),
-                                     subtitle: T("كل ما تحتاجه لتسهيل استخدام الهاتف", "Everything that makes your phone easier"),
+                                     subtitle: String(items.count) + T(" أداة في مكان واحد", " tools in one place"),
                                      icon: "square.grid.2x2.fill")
-                        grid
+                        searchField
+                        if query.trimmed.isEmpty {
+                            ForEach(sections) { section in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    SectionLabel(title: section.title, icon: section.icon)
+                                        .padding(.horizontal, 4)
+                                    grid(section.items)
+                                }
+                            }
+                        } else if matches.isEmpty {
+                            EmptyState(icon: "magnifyingglass", title: T("ما لقيت أداة", "No tool found"),
+                                       text: T("جرّب كلمة ثانية", "Try another word"))
+                        } else {
+                            grid(matches)
+                        }
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, 30)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
@@ -88,24 +149,47 @@ struct ToolsScreen: View {
         }
     }
 
-    private var grid: some View {
-        let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-        return LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(items) { item in
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField(T("ابحث عن أداة", "Search tools"), text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .glass(18)
+    }
+
+    private func grid(_ list: [ToolItem]) -> some View {
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(list) { item in
                 NavigationLink(value: item.id) {
                     tile(item)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
     }
 
     private func tile(_ item: ToolItem) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            IconBadge(symbol: item.icon, size: 46, color: Palette.color(item.color))
+        VStack(alignment: .leading, spacing: 8) {
+            IconBadge(symbol: item.icon, size: 42, color: Palette.color(item.color))
             Spacer(minLength: 0)
             Text(item.title)
-                .font(.headline)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             Text(item.subtitle)
@@ -114,9 +198,9 @@ struct ToolsScreen: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .glass(24)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .glass(22)
     }
 
     @ViewBuilder

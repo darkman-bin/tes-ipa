@@ -853,7 +853,7 @@ struct VoiceTool: View {
                 }
                 .shadow(color: (live.running ? Color.red : Color.accentColor).opacity(0.4), radius: 14, y: 6)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private func levelBar(_ level: Float) -> some View {
@@ -1023,7 +1023,7 @@ struct VoiceTool: View {
                 } label: {
                     noteRow(note)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
     }

@@ -778,7 +778,7 @@ struct AIChatTool: View {
             .padding(.vertical, 7)
             .glass(14)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .id(providerRaw)
     }
 

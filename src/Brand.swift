@@ -24,36 +24,76 @@ enum Brand {
     }
 }
 
+// MARK: - App icons
+
+struct AppIconChoice: Identifiable {
+    let id: String
+    let alternate: String?
+    let file: String
+    let title: String
+}
+
+@MainActor
+enum AppIcons {
+    static var all: [AppIconChoice] {
+        return [
+            AppIconChoice(id: "Violet", alternate: nil, file: "AppIcon60x60", title: T("بنفسجي", "Violet")),
+            AppIconChoice(id: "Midnight", alternate: "Midnight", file: "IconMidnight60x60", title: T("منتصف الليل", "Midnight")),
+            AppIconChoice(id: "Sunset", alternate: "Sunset", file: "IconSunset60x60", title: T("غروب", "Sunset")),
+            AppIconChoice(id: "Emerald", alternate: "Emerald", file: "IconEmerald60x60", title: T("زمردي", "Emerald")),
+            AppIconChoice(id: "Gold", alternate: "Gold", file: "IconGold60x60", title: T("ذهبي", "Gold")),
+            AppIconChoice(id: "Light", alternate: "Light", file: "IconLight60x60", title: T("فاتح", "Light")),
+            AppIconChoice(id: "Hub", alternate: "Hub", file: "IconHub60x60", title: T("المحور", "Hub"))
+        ]
+    }
+
+    private static var cache: [String: UIImage] = [:]
+
+    static func image(_ file: String) -> UIImage? {
+        if let known = cache[file] { return known }
+        for suffix in ["@3x", "@2x", ""] {
+            if let path = Bundle.main.path(forResource: file + suffix, ofType: "png"),
+               let image = UIImage(contentsOfFile: path) {
+                cache[file] = image
+                return image
+            }
+        }
+        return nil
+    }
+
+    static var current: AppIconChoice {
+        let name = UIApplication.shared.alternateIconName
+        return all.first(where: { $0.alternate == name }) ?? all[0]
+    }
+}
+
 // MARK: - Logo
 
 struct LogoMark: View {
     let size: CGFloat
+    var file: String? = nil
 
     var body: some View {
-        let corner = size * 0.23
-        let back = RoundedRectangle(cornerRadius: size * 0.12, style: .continuous)
-        let front = RoundedRectangle(cornerRadius: size * 0.13, style: .continuous)
-        return ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.42, green: 0.27, blue: 0.95),
-                                              Color(red: 0.0, green: 0.45, blue: 0.95)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            back
-                .fill(Color.white.opacity(0.16))
-                .frame(width: size * 0.50, height: size * 0.64)
-                .rotationEffect(.degrees(9))
-                .offset(x: size * 0.02)
-            front
-                .fill(Color.white.opacity(0.28))
-                .overlay(front.strokeBorder(Color.white.opacity(0.65), lineWidth: max(1, size * 0.012)))
-                .frame(width: size * 0.54, height: size * 0.66)
-                .rotationEffect(.degrees(-8))
-            Image(systemName: "sparkles")
-                .font(.system(size: size * 0.24, weight: .bold))
-                .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.78))
-                .offset(x: size * 0.22, y: -size * 0.24)
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        return Group {
+            if let image = AppIcons.image(file ?? AppIcons.current.file) {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.50, green: 0.33, blue: 1.0),
+                                            Color(red: 0.06, green: 0.05, blue: 0.23)],
+                                   startPoint: .top, endPoint: .bottom)
+                    Text("</>")
+                        .font(.system(size: size * 0.36, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color.white)
+                }
+            }
         }
         .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
     }
 }
 
@@ -63,42 +103,110 @@ struct SplashView: View {
     let onDone: () -> Void
     @AppStorage("accent") private var accent = 0
     @State private var appear = false
+    @State private var glow = false
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.03, green: 0.03, blue: 0.08),
-                                    Color(red: 0.09, green: 0.05, blue: 0.20)],
-                           startPoint: .top, endPoint: .bottom)
+            Color(red: 0.03, green: 0.03, blue: 0.07)
                 .ignoresSafeArea()
-            RadialGradient(colors: [Palette.color(accent).opacity(0.35), Palette.color(accent).opacity(0)],
-                           center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: 320)
+            RadialGradient(colors: [Palette.color(accent).opacity(glow ? 0.40 : 0.18), Color.clear],
+                           center: UnitPoint(x: 0.5, y: 0.42), startRadius: 0, endRadius: 300)
                 .ignoresSafeArea()
-            VStack(spacing: 18) {
+            VStack(spacing: 0) {
                 Spacer()
-                LogoMark(size: 112)
-                    .scaleEffect(appear ? 1 : 0.82)
+                LogoMark(size: 116)
+                    .shadow(color: Palette.color(accent).opacity(0.45), radius: glow ? 26 : 8)
+                    .scaleEffect(appear ? 1 : 0.86)
                     .opacity(appear ? 1 : 0)
                 Text(Brand.name)
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.white)
+                    .padding(.top, 22)
+                    .opacity(appear ? 1 : 0)
+                    .offset(y: appear ? 0 : 8)
+                Text(T("كل أدواتك في مكان واحد", "All your tools in one place"))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .padding(.top, 6)
                     .opacity(appear ? 1 : 0)
                 Spacer()
-                VStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Text(T("من", "from"))
-                        .font(.footnote)
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .foregroundStyle(Color.white.opacity(0.5))
                     Text(Brand.maker)
-                        .font(.system(size: 20, weight: .heavy, design: .rounded))
-                        .tracking(2)
+                        .fontWeight(.heavy)
+                        .tracking(1.5)
                         .foregroundStyle(Color.white)
                 }
+                .font(.system(size: 17, design: .rounded))
                 .opacity(appear ? 1 : 0)
-                .padding(.bottom, 38)
+                .padding(.bottom, 36)
             }
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.6)) { appear = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { onDone() }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.8)) { appear = true }
+            withAnimation(.easeInOut(duration: 0.9)) { glow = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { onDone() }
+        }
+    }
+}
+
+// MARK: - Icon picker
+
+struct AppIconPicker: View {
+    @State private var selected = ""
+    @State private var problem: String? = nil
+
+    private let columns = [GridItem(.adaptive(minimum: 72), spacing: 12)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(AppIcons.all) { choice in
+                    Button {
+                        apply(choice)
+                    } label: {
+                        VStack(spacing: 6) {
+                            LogoMark(size: 60, file: choice.file)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 60 * 0.225 + 4, style: .continuous)
+                                        .strokeBorder(Color.accentColor, lineWidth: selected == choice.id ? 2.5 : 0)
+                                        .padding(-4)
+                                )
+                            Text(choice.title)
+                                .font(.caption2.weight(selected == choice.id ? .bold : .regular))
+                                .foregroundStyle(selected == choice.id ? Color.primary : Color.secondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 4)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            if let message = problem {
+                NoticeView(text: message, style: "warning")
+            }
+        }
+        .padding(.vertical, 6)
+        .onAppear { selected = AppIcons.current.id }
+    }
+
+    private func apply(_ choice: AppIconChoice) {
+        if choice.id == selected { return }
+        guard UIApplication.shared.supportsAlternateIcons else {
+            problem = T("هذا الجهاز لا يدعم تغيير الأيقونة", "This device cannot change the icon")
+            return
+        }
+        Haptics.select()
+        UIApplication.shared.setAlternateIconName(choice.alternate) { error in
+            Task { @MainActor in
+                if let error = error {
+                    problem = T("تعذر تغيير الأيقونة: ", "Could not change the icon: ") + error.localizedDescription
+                } else {
+                    problem = nil
+                    selected = choice.id
+                }
+            }
         }
     }
 }
@@ -114,6 +222,10 @@ struct ChangeItem: Identifiable {
 struct AboutSheet: View {
     private var changes: [ChangeItem] {
         return [
+            ChangeItem(id: 20, icon: "chevron.left.forwardslash.chevron.right",
+                       text: T("أيقونة </> جديدة و7 تصاميم تختار منها من الإعدادات، وشاشة بداية جديدة", "A new </> icon, 7 designs to choose from in Settings, and a new splash screen")),
+            ChangeItem(id: 19, icon: "paintbrush.pointed.fill",
+                       text: T("تحسين التصميم: أقسام وبحث في الأدوات، ولمسة ضغط أنعم، وتفاصيل أنظف", "Design polish: tool sections and search, a softer press effect and cleaner details")),
             ChangeItem(id: 18, icon: "sparkles",
                        text: T("الوكيل: يستخدم أدوات التطبيق بنفسه من طلب واحد بالعربي", "The agent: uses the app's tools by itself from one request")),
             ChangeItem(id: 17, icon: "hammer.fill",

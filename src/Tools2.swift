@@ -1015,7 +1015,7 @@ struct TextUtilsTool: View {
                                 .fill(lastOp == op.id ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.06))
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
     }
@@ -1252,7 +1252,7 @@ struct ConverterTool: View {
                                 Capsule().fill(groupID == item.id ? Color.accentColor : Color.primary.opacity(0.08))
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
         }
@@ -1279,7 +1279,7 @@ struct ConverterTool: View {
                         .padding(.vertical, 12)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                     if unit.id != group.units.last?.id {
                         Divider().opacity(0.4)
                     }

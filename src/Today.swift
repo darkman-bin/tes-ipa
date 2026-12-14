@@ -262,15 +262,21 @@ struct TodayScreen: View {
     // MARK: Sections
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(greeting)
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-            Text(HijriKit.weekday(Date()) + " · " + HijriKit.gregorianString(Date()))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(HijriKit.hijriString(Date()))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tint)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(greeting)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                Text(HijriKit.weekday(Date()) + " · " + HijriKit.gregorianString(Date()))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(HijriKit.hijriString(Date()))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+            }
+            Spacer(minLength: 0)
+            LogoMark(size: 46)
+                .padding(.top, 4)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 16)
@@ -321,7 +327,7 @@ struct TodayScreen: View {
                         .frame(maxWidth: .infinity)
                         .glass(18)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
         }
@@ -342,7 +348,7 @@ struct TodayScreen: View {
                     NavigationLink(value: api.id) {
                         APIRow(api: api, showChevron: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
         }

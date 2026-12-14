@@ -659,7 +659,7 @@ struct StudioTool: View {
             .padding(14)
             .glass(18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private var issuesCard: some View {
@@ -688,7 +688,7 @@ struct StudioTool: View {
                 NavigationLink(value: "studio:" + resolvedPath(issue.file) + "#" + String(issue.line)) {
                     issueRow(issue)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
             if !issues.isEmpty {
                 Button {
@@ -734,7 +734,7 @@ struct StudioTool: View {
                 NavigationLink(value: "studio:" + path) {
                     fileRow(path)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
             }
         }
         .panel()

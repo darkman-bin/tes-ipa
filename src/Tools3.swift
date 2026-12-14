@@ -143,7 +143,7 @@ struct DocScanTool: View {
                     .font(.title3)
                     .foregroundStyle(Color.white, Color.black.opacity(0.55))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .padding(4)
         }
     }

@@ -80,7 +80,7 @@ struct SettingButton: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -129,6 +129,7 @@ struct SettingsScreen: View {
                                      icon: "gearshape.fill")
                         languageGroup
                         appearanceGroup
+                        iconGroup
                         behaviorGroup
                         dataGroup
                         helpGroup
@@ -170,6 +171,18 @@ struct SettingsScreen: View {
             .padding(.vertical, 6)
             Text(T("يتغير اتجاه الشاشة ونصوصها فوراً بين اليمين لليسار واليسار لليمين.",
                    "The screen direction and texts switch instantly between right-to-left and left-to-right."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+        }
+    }
+
+    private var iconGroup: some View {
+        SettingGroup(title: T("أيقونة التطبيق", "App icon")) {
+            AppIconPicker()
+            Text(T("الأيقونة تتغير على الشاشة الرئيسية، وiOS يعرض تنبيه بسيط عند التغيير.",
+                   "The icon changes on the Home Screen; iOS shows a short notice when it does."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -260,7 +273,7 @@ struct SettingsScreen: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private var behaviorGroup: some View {
@@ -328,7 +341,7 @@ struct SettingsScreen: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             SettingDivider()
             SettingButton(icon: "square.and.arrow.down.fill", color: Palette.color(3), title: T("استيراد APIs", "Import APIs"),
                           subtitle: T("الصق نصاً صدّرته سابقاً", "Paste text you exported before")) {
