@@ -930,6 +930,8 @@ jobs:
           struct AboutSheet: View {
               private var changes: [ChangeItem] {
                   return [
+                      ChangeItem(id: 8, icon: "checkmark.seal.fill",
+                                 text: T("هذي النسخة انبنت وتحدّثت من داخل التطبيق نفسه ✓", "This version was built and updated from inside the app itself ✓")),
                       ChangeItem(id: 7, icon: "arrow.triangle.2.circlepath.circle.fill",
                                  text: T("البناء والتحديث من داخل التطبيق عبر GitHub وتنزيل الـIPA", "Build and update from inside the app through GitHub, and download the IPA")),
                       ChangeItem(id: 0, icon: "bolt.fill",
@@ -9620,7 +9622,7 @@ jobs:
               <key>CFBundleLocalizations</key>
               <array><string>en</string><string>ar</string></array>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleShortVersionString</key><string>3.1.2</string>
+              <key>CFBundleShortVersionString</key><string>3.1.3</string>
               <key>CFBundleVersion</key><string>3</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
               <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
