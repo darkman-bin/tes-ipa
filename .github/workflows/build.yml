@@ -3977,7 +3977,6 @@ jobs:
 
           struct HistorySheet: View {
               @ObservedObject private var history = HistoryStore.shared
-              @ObservedObject private var deploy = DeployStore.shared
               @State private var confirm = false
 
               var body: some View {
@@ -4049,6 +4048,7 @@ jobs:
               let go: (Int) -> Void
               @EnvironmentObject private var store: APIStore
               @ObservedObject private var history = HistoryStore.shared
+              @ObservedObject private var deploy = DeployStore.shared
               @StateObject private var network = NetMonitor()
               @State private var battery = "-"
               @State private var free = "-"
