@@ -222,6 +222,12 @@ struct ChangeItem: Identifiable {
 struct AboutSheet: View {
     private var changes: [ChangeItem] {
         return [
+            ChangeItem(id: 24, icon: "text.bubble.fill",
+                       text: T("جلسات للوكيل: محادثات متعددة مع بحث وإعادة تسمية وحذف", "Agent sessions: many chats with search, rename and delete")),
+            ChangeItem(id: 23, icon: "rectangle.topthird.inset.filled",
+                       text: T("شريط علوي ثابت في الوكيل، زر النزول للأسفل، تعديل آخر رسالة وإعادة التوليد", "A pinned top bar in the agent, a jump-to-bottom button, edit the last message and regenerate")),
+            ChangeItem(id: 22, icon: "cpu",
+                       text: T("كل موديلات MiraiAPI (Claude وGPT وDeepSeek وQwen وKimi وGLM) مع سعر كل موديل، وعرض أوضح للعناوين والقوائم والجداول", "All MiraiAPI models (Claude, GPT, DeepSeek, Qwen, Kimi, GLM) with each model's price, and clearer headings, lists and tables")),
             ChangeItem(id: 21, icon: "network",
                        text: T("مزوّد ذكاء مخصص (مثل MiraiAPI) بصيغة Anthropic أو OpenAI مع اختبار الاتصال", "A custom AI provider (such as MiraiAPI) in Anthropic or OpenAI format, with a connection test")),
             ChangeItem(id: 20, icon: "chevron.left.forwardslash.chevron.right",

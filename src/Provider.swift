@@ -1,14 +1,71 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Models offered by the service
+
+struct AIModelInfo: Identifiable {
+    let id: String
+    let ratio: String
+
+    var menuTitle: String {
+        return ratio.isEmpty ? id : id + "   ×" + ratio
+    }
+}
+
+struct AIModelGroup: Identifiable {
+    let id: String
+    let title: String
+    let models: [AIModelInfo]
+}
+
 // MARK: - Which service answers
 
 /// "official" talks to Anthropic directly. "custom" talks to any compatible service,
 /// for example MiraiAPI, in Anthropic format or OpenAI format.
 enum AIEndpoint {
     static let defaultBase = "https://api.miraiapi.com/v1"
-    static let customModels = ["claude-sonnet-5", "claude-opus-5", "ccmax-claude-opus-5.5", "ccmax-claude-5.5",
-                               "claude-fable-5", "claude-opus-4.8", "claude-opus-4.7", "claude-opus-4.6"]
+    static let defaultModel = "claude-sonnet-5.5"
+
+    private static func list(_ pairs: [(String, String)]) -> [AIModelInfo] {
+        return pairs.map { AIModelInfo(id: $0.0, ratio: $0.1) }
+    }
+
+    /// Models and price ratios as listed on miraiapi.com (Models & pricing).
+    static let known: [AIModelGroup] = [
+        AIModelGroup(id: "claude", title: "Claude", models: list([
+            ("claude-sonnet-5.5", "1"), ("claude-sonnet-5", "0.8"), ("claude-opus-5.5", "3"), ("claude-opus-5", "2"),
+            ("claude-opus-4.8", "1.3"), ("claude-opus-4.7", "1.3"), ("claude-opus-4.6", "1.3"),
+            ("claude-fable-5.2", "6.5"), ("claude-fable-5.1", "4"), ("claude-fable-5", "3.5"),
+            ("swe-2", "2"), ("ccmax-claude-opus-5.5", "35")
+        ])),
+        AIModelGroup(id: "gpt", title: "GPT", models: list([
+            ("gpt-5.6-luna", "0.5"), ("gpt-5.6-terra", "1.2"), ("gpt-5.6-sol", "2"), ("gpt-6-sol", "2"),
+            ("gpt-6-astra", "3"), ("gpt-6.1-sol", "2.5"), ("gpt-6.2-sol", "3.5"), ("gpt-6.2-astra", "4"),
+            ("gpt-6.3-astra", "4.5")
+        ])),
+        AIModelGroup(id: "tau", title: "Tau (DeepSeek · Qwen · Kimi · GLM)", models: list([
+            ("deepseek-v4-flash", "0.5"), ("hy3", "0.5"), ("deepseek-v4.1-flash", "1"), ("glm-5.3-flash", "1"),
+            ("deepseek-v4-pro", "1.5"), ("qwen3.8-max", "1.5"), ("kimi-k3", "2"), ("glm-5.4", "3"),
+            ("qwen4-max", "4.5"), ("kimi-k3.1-pro", "5")
+        ]))
+    ]
+
+    /// Known groups plus any extra models the service reported.
+    static func groups(fetched: String) -> [AIModelGroup] {
+        var out = known
+        let knownIDs = Set(known.flatMap { $0.models.map { $0.id } })
+        let extra = fetched.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty && !knownIDs.contains($0) }
+        if !extra.isEmpty {
+            out.append(AIModelGroup(id: "other", title: T("أخرى", "Other"), models: extra.map { AIModelInfo(id: $0, ratio: "") }))
+        }
+        return out
+    }
+
+    /// Claude models can use the Anthropic format; every other model needs the OpenAI format.
+    static func speaksAnthropic(_ model: String) -> Bool {
+        let name = model.lowercased()
+        return name.hasPrefix("claude") || name.hasPrefix("ccmax") || name.hasPrefix("swe")
+    }
 
     static var isCustom: Bool {
         return Prefs.string("ai.endpoint", "official") == "custom"
@@ -22,6 +79,10 @@ enum AIEndpoint {
         for tail in ["/chat/completions", "/messages"] where text.hasSuffix(tail) {
             text.removeLast(tail.count)
         }
+        // "https://api.miraiapi.com" (the Anthropic-style address) means the same service at /v1
+        if let url = URL(string: text), url.path.isEmpty || url.path == "/" {
+            text += "/v1"
+        }
         return text
     }
 
@@ -34,8 +95,8 @@ enum AIEndpoint {
     }
 
     static var customModel: String {
-        let saved = Prefs.string("ai.custom.model", customModels[0]).trimmed
-        return saved.isEmpty ? customModels[0] : saved
+        let saved = Prefs.string("ai.custom.model", defaultModel).trimmed
+        return saved.isEmpty ? defaultModel : saved
     }
 
     /// "auto", "anthropic" or "openai"
@@ -95,6 +156,10 @@ enum LLM {
         body["model"] = AIEndpoint.customModel
         let base = AIEndpoint.base
         var order: [String] = []
+        if !AIEndpoint.speaksAnthropic(AIEndpoint.customModel) {
+            body.removeValue(forKey: "thinking")
+            return try await withRetry { try await openAI(body, base: base, key: key, timeout: timeout) }
+        }
         switch AIEndpoint.format {
         case "anthropic": order = ["anthropic"]
         case "openai": order = ["openai"]
@@ -344,6 +409,7 @@ enum LLM {
             let text = plainText(reply["content"]).trimmed
             var used = AIEndpoint.format
             if used == "auto" { used = AIEndpoint.detected }
+            if !AIEndpoint.speaksAnthropic(AIEndpoint.customModel) { used = "openai" }
             let label = used == "openai" ? "OpenAI" : "Anthropic"
             return (true, T("الاتصال ناجح بصيغة ", "Connected using the ") + label + T(". الرد: ", " format. Reply: ") + String(text.prefix(60)))
         } catch {
@@ -358,24 +424,18 @@ struct AIEndpointSection: View {
     @AppStorage("ai.endpoint") private var endpoint = "official"
     @AppStorage("ai.model") private var officialModel = "claude-sonnet-5-5"
     @AppStorage("ai.custom.base") private var base = AIEndpoint.defaultBase
-    @AppStorage("ai.custom.model") private var customModel = "claude-sonnet-5"
+    @AppStorage("ai.custom.model") private var customModel = AIEndpoint.defaultModel
+    @AppStorage("ai.custom.fetched") private var fetchedRaw = ""
     @AppStorage("ai.custom.format") private var format = "auto"
     @State private var officialKey = ""
     @State private var customKey = ""
     @State private var loaded = false
-    @State private var fetched: [String] = []
     @State private var testing = false
     @State private var result: (ok: Bool, message: String)? = nil
 
     private var officialModels: [String] {
         var list = AISettings.models
         if !list.contains(officialModel) { list.append(officialModel) }
-        return list
-    }
-
-    private var customModels: [String] {
-        var list = fetched.isEmpty ? AIEndpoint.customModels : fetched
-        if !customModel.isEmpty && !list.contains(customModel) { list.insert(customModel, at: 0) }
         return list
     }
 
@@ -419,11 +479,27 @@ struct AIEndpointSection: View {
     @ViewBuilder
     private var customFields: some View {
         FieldBox(title: T("رابط الخدمة", "Service URL"), icon: "link", text: $base, placeholder: AIEndpoint.defaultBase, link: true)
+        Text(T("نفس الرابط للصيغتين: OpenAI على /v1، وAnthropic على /v1/messages.", "One URL for both formats: OpenAI at /v1, Anthropic at /v1/messages."))
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         FieldBox(title: T("المفتاح", "Key"), icon: "key.fill", text: $customKey, placeholder: T("مفتاح MiraiAPI", "MiraiAPI key"), secure: true, mono: true)
-        MenuPicker(title: T("الموديل", "Model"), options: customModels,
-                   label: { (value: String) -> String in value },
-                   selection: $customModel)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(T("الموديل", "Model"))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            HStack {
+                ModelMenu()
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
         FieldBox(title: T("أو اكتب اسم الموديل", "Or type the model name"), icon: "cpu", text: $customModel, mono: true)
+        if let ratio = AIEndpoint.known.flatMap({ $0.models }).first(where: { $0.id == customModel })?.ratio {
+            Text(T("سعر هذا الموديل: ×", "This model costs ×") + ratio + T(" من الرصيد لكل توكن", " credit per token"))
+                .font(.caption)
+                .foregroundStyle((Double(ratio) ?? 1) >= 10 ? Color.red : Color.secondary)
+        }
         MenuPicker(title: T("الصيغة", "Format"), options: ["auto", "anthropic", "openai"],
                    label: { (value: String) -> String in
                        switch value {
@@ -446,9 +522,12 @@ struct AIEndpointSection: View {
             .disabled(testing || customKey.trimmed.isEmpty)
             Button {
                 Task { @MainActor in
-                    fetched = await LLM.listModels()
+                    let fetched = await LLM.listModels()
+                    fetchedRaw = fetched.joined(separator: ",")
                     if fetched.isEmpty {
                         result = (false, T("الخدمة ما رجّعت قائمة موديلات. اكتب الاسم يدوياً.", "The service returned no model list. Type the name by hand."))
+                    } else {
+                        result = (true, T("وصلت ", "Received ") + String(fetched.count) + T(" موديل. الجديدة تحت «أخرى».", " models. New ones are under “Other”."))
                     }
                 }
             } label: {
@@ -459,8 +538,8 @@ struct AIEndpointSection: View {
         if let outcome = result {
             NoticeView(text: outcome.message, style: outcome.ok ? "success" : "error")
         }
-        Text(T("كل طلبات الذكاء في التطبيق (الوكيل، المساعد، الاستوديو) تمر على هذي الخدمة، ومعها محادثاتك وصورك والكود. الصيغة التلقائية تجرّب Anthropic ثم OpenAI وتحفظ اللي ينجح.",
-               "Every AI request in the app (agent, assistant, studio) goes through this service, with your chats, photos and code. Automatic format tries Anthropic, then OpenAI, and remembers what works."))
+        Text(T("كل طلبات الذكاء في التطبيق (الوكيل، المساعد، الاستوديو) تمر على هذي الخدمة، ومعها محادثاتك وصورك والكود. موديلات Claude تجرّب صيغة Anthropic ثم OpenAI تلقائياً، وباقي الموديلات (GPT وDeepSeek وQwen وKimi) تستخدم OpenAI دائماً.",
+               "Every AI request in the app (agent, assistant, studio) goes through this service, with your chats, photos and code. Claude models try Anthropic, then OpenAI; all other models (GPT, DeepSeek, Qwen, Kimi) always use OpenAI."))
             .font(.caption)
             .foregroundStyle(.secondary)
     }

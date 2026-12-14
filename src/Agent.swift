@@ -13,6 +13,13 @@ struct AgentOutcome {
     var image: UIImage? = nil
 }
 
+struct AgentSessionMeta: Codable, Identifiable {
+    var id: UUID
+    var title: String
+    var updated: Date
+    var count: Int
+}
+
 struct AgentApproval: Identifiable {
     let id = UUID()
     let title: String
@@ -356,26 +363,91 @@ final class AgentModel: ObservableObject {
         rebuild()
     }
 
-    // MARK: Storage
+    // MARK: Sessions
 
-    private static func fileURL() -> URL? {
+    @Published var sessions: [AgentSessionMeta] = []
+    @Published private(set) var currentID = UUID()
+
+    var currentTitle: String {
+        if let meta = sessions.first(where: { $0.id == currentID }), !meta.title.isEmpty { return meta.title }
+        return T("محادثة جديدة", "New chat")
+    }
+
+    private static func folder() -> URL? {
         let manager = FileManager.default
         guard let base = try? manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                           appropriateFor: nil, create: true) else { return nil }
-        return base.appendingPathComponent("agent-chat.json")
+        let dir = base.appendingPathComponent("agent-sessions", isDirectory: true)
+        try? manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func sessionURL(_ id: UUID) -> URL? {
+        return folder()?.appendingPathComponent(id.uuidString + ".json")
+    }
+
+    private static func indexURL() -> URL? {
+        return folder()?.appendingPathComponent("index.json")
+    }
+
+    private static func readMessages(_ id: UUID) -> [JDict] {
+        guard let url = sessionURL(id), let data = try? Data(contentsOf: url) else { return [] }
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [JDict]) ?? []
+    }
+
+    private static func makeTitle(_ list: [JDict]) -> String {
+        for message in list where isPlainUser(message) {
+            var text = ""
+            if let plain = message["content"] as? String { text = plain }
+            for block in (message["content"] as? [JDict]) ?? [] where (block["type"] as? String) == "text" {
+                text = (block["text"] as? String) ?? ""
+            }
+            let clean = text.trimmed
+            if clean.isEmpty || clean == "(photo)" || clean == "[photo]" { return T("📷 صورة", "📷 Photo") }
+            let line = clean.components(separatedBy: "\n").first ?? clean
+            return line.count > 42 ? String(line.prefix(42)) + "…" : line
+        }
+        return ""
+    }
+
+    private func writeIndex() {
+        guard let url = AgentModel.indexURL(), let data = try? JSONEncoder().encode(sessions) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     private func load() {
-        guard let url = AgentModel.fileURL(), let data = try? Data(contentsOf: url) else { return }
-        if let list = try? JSONSerialization.jsonObject(with: data) as? [JDict] {
-            messages = list
+        if let url = AgentModel.indexURL(), let data = try? Data(contentsOf: url),
+           let list = try? JSONDecoder().decode([AgentSessionMeta].self, from: data) {
+            sessions = list.sorted { $0.updated > $1.updated }
+        }
+        migrateOldChat()
+        if let first = sessions.first {
+            currentID = first.id
+            messages = AgentModel.readMessages(first.id)
         }
     }
 
+    /// The single chat of older versions becomes the first session.
+    private func migrateOldChat() {
+        let manager = FileManager.default
+        guard let base = try? manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                          appropriateFor: nil, create: false) else { return }
+        let old = base.appendingPathComponent("agent-chat.json")
+        guard let data = try? Data(contentsOf: old) else { return }
+        let list = ((try? JSONSerialization.jsonObject(with: data)) as? [JDict]) ?? []
+        if !list.isEmpty, let url = AgentModel.sessionURL(currentID) {
+            try? data.write(to: url, options: .atomic)
+            sessions.insert(AgentSessionMeta(id: currentID, title: AgentModel.makeTitle(list), updated: Date(), count: list.count), at: 0)
+            writeIndex()
+        }
+        try? manager.removeItem(at: old)
+    }
+
     private func save() {
-        guard let url = AgentModel.fileURL() else { return }
+        if messages.isEmpty { return }
+        guard let url = AgentModel.sessionURL(currentID) else { return }
         var stored: [JDict] = []
-        for message in messages.suffix(80) {
+        for message in messages.suffix(120) {
             var copy = message
             if var blocks = message["content"] as? [JDict] {
                 for index in 0..<blocks.count where (blocks[index]["type"] as? String) == "image" {
@@ -388,18 +460,65 @@ final class AgentModel: ObservableObject {
         if let data = try? JSONSerialization.data(withJSONObject: stored) {
             try? data.write(to: url, options: .atomic)
         }
+        var meta = sessions.first(where: { $0.id == currentID })
+            ?? AgentSessionMeta(id: currentID, title: "", updated: Date(), count: 0)
+        if meta.title.isEmpty { meta.title = AgentModel.makeTitle(messages) }
+        meta.updated = Date()
+        meta.count = messages.count
+        sessions.removeAll(where: { $0.id == currentID })
+        sessions.insert(meta, at: 0)
+        writeIndex()
     }
 
-    func clear() {
-        stop()
-        messages = []
+    private func resetView() {
         imageCache = [:]
         toolImages = [:]
         error = nil
         usageIn = 0
         usageOut = 0
-        save()
         rebuild()
+    }
+
+    func newSession() {
+        if busy { return }
+        currentID = UUID()
+        messages = []
+        resetView()
+    }
+
+    func clear() {
+        newSession()
+    }
+
+    func open(_ id: UUID) {
+        if busy || id == currentID { return }
+        currentID = id
+        messages = AgentModel.readMessages(id)
+        resetView()
+    }
+
+    func delete(_ id: UUID) {
+        if busy && id == currentID { return }
+        if let url = AgentModel.sessionURL(id) { try? FileManager.default.removeItem(at: url) }
+        sessions.removeAll(where: { $0.id == id })
+        writeIndex()
+        if id == currentID { newSession() }
+    }
+
+    func deleteAll() {
+        if busy { return }
+        for meta in sessions {
+            if let url = AgentModel.sessionURL(meta.id) { try? FileManager.default.removeItem(at: url) }
+        }
+        sessions = []
+        writeIndex()
+        newSession()
+    }
+
+    func rename(_ id: UUID, _ title: String) {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        sessions[index].title = title.trimmed
+        writeIndex()
     }
 
     // MARK: Items for the screen
@@ -417,6 +536,12 @@ final class AgentModel: ObservableObject {
             }
             guard let blocks = message["content"] as? [JDict] else { continue }
             var photos: [UIImage] = []
+            for (bi, block) in blocks.enumerated() where (block["type"] as? String) == "image" {
+                if let image = imageCache["m\(mi)b\(bi)"] { photos.append(image) }
+            }
+            if !photos.isEmpty {
+                list.append(AgentItem(id: "m\(mi)img", kind: .images, images: photos))
+            }
             for (bi, block) in blocks.enumerated() {
                 let type = (block["type"] as? String) ?? ""
                 let key = "m\(mi)b\(bi)"
@@ -424,13 +549,13 @@ final class AgentModel: ObservableObject {
                 case "text":
                     let text = (block["text"] as? String) ?? ""
                     if text.trimmed.isEmpty { continue }
-                    if role == "user" && text == "[photo]" {
-                        list.append(AgentItem(id: key, kind: .user, text: T("📷 صورة", "📷 Photo")))
+                    if role == "user" && (text == "[photo]" || text == "(photo)") {
+                        if photos.isEmpty {
+                            list.append(AgentItem(id: key, kind: .user, text: T("📷 صورة", "📷 Photo")))
+                        }
                     } else {
                         list.append(AgentItem(id: key, kind: role == "user" ? .user : .assistant, text: text))
                     }
-                case "image":
-                    if let image = imageCache[key] { photos.append(image) }
                 case "tool_use":
                     let toolID = (block["id"] as? String) ?? key
                     let name = (block["name"] as? String) ?? ""
@@ -451,9 +576,6 @@ final class AgentModel: ObservableObject {
                     continue
                 }
             }
-            if !photos.isEmpty {
-                list.append(AgentItem(id: "m\(mi)img", kind: .images, images: photos))
-            }
         }
         items = list
     }
@@ -463,7 +585,6 @@ final class AgentModel: ObservableObject {
     func send(text: String, images: [UIImage]) {
         let clean = text.trimmed
         if busy || (clean.isEmpty && images.isEmpty) { return }
-        error = nil
         repairHistory()
         var blocks: [JDict] = []
         let index = messages.count
@@ -475,6 +596,11 @@ final class AgentModel: ObservableObject {
         }
         blocks.append(["type": "text", "text": clean.isEmpty ? "(photo)" : clean])
         messages.append(["role": "user", "content": blocks])
+        startLoop()
+    }
+
+    private func startLoop() {
+        error = nil
         rebuild()
         buildsThisTurn = 0
         busy = true
@@ -488,6 +614,40 @@ final class AgentModel: ObservableObject {
             save()
             rebuild()
         }
+    }
+
+    private var lastUserIndex: Int? {
+        return messages.lastIndex(where: { AgentModel.isPlainUser($0) })
+    }
+
+    var canRegenerate: Bool {
+        return !busy && lastUserIndex != nil
+    }
+
+    /// Asks again for the answer to the last message.
+    func regenerate() {
+        guard !busy, let index = lastUserIndex else { return }
+        messages = Array(messages[0...index])
+        startLoop()
+    }
+
+    /// Takes the last message back so it can be edited; returns its text.
+    func takeBackLast() -> String? {
+        guard !busy, let index = lastUserIndex else { return nil }
+        var text = ""
+        if let plain = messages[index]["content"] as? String { text = plain }
+        for block in (messages[index]["content"] as? [JDict]) ?? [] where (block["type"] as? String) == "text" {
+            text = (block["text"] as? String) ?? ""
+        }
+        messages = Array(messages[..<index])
+        error = nil
+        rebuild()
+        if messages.isEmpty {
+            delete(currentID)
+        } else {
+            save()
+        }
+        return text == "(photo)" ? "" : text
     }
 
     func stop() {
@@ -1191,14 +1351,14 @@ struct CameraPicker: UIViewControllerRepresentable {
 struct AgentScreen: View {
     @ObservedObject private var model = AgentModel.shared
     @AppStorage("agent.mode") private var modeRaw = "general"
-    @AppStorage("agent.thinking") private var thinking = true
-    @AppStorage("agent.autoCommit") private var autoCommit = false
     @State private var input = ""
     @State private var attached: [UIImage] = []
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     @State private var showSettings = false
-    @State private var confirmClear = false
+    @State private var showSessions = false
+    @State private var atBottom = true
+    @FocusState private var typing: Bool
 
     private var suggestions: [String] {
         if modeRaw == AgentMode.developer.rawValue {
@@ -1211,40 +1371,29 @@ struct AgentScreen: View {
                 T("اعرض الـAPIs المحفوظة عندي", "Show my saved APIs")]
     }
 
+    private var lastAssistantID: String? {
+        return model.items.last(where: { $0.kind == .assistant })?.id
+    }
+
+    private var lastUserID: String? {
+        return model.items.last(where: { $0.kind == .user })?.id
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .bottomTrailing) {
                 BackgroundView()
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            header
-                            if model.items.isEmpty { welcome }
-                            ForEach(model.items) { item in
-                                AgentItemView(item: item, running: model.busy)
-                            }
-                            if model.busy { activityRow }
-                            if let message = model.error {
-                                NoticeView(text: message, style: "error")
-                            }
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: model.items.count) { _ in
-                        withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-                    }
-                    .onChange(of: model.activity) { _ in
-                        proxy.scrollTo("end", anchor: .bottom)
-                    }
+                messageList
+                if !atBottom && !model.items.isEmpty {
+                    scrollDownButton
                 }
             }
-            .safeAreaInset(edge: .bottom) { bottomBar }
+            .safeAreaInset(edge: .top, spacing: 0) { topBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: $showSettings) { AgentSettingsSheet() }
+        .sheet(isPresented: $showSessions) { AgentSessionsSheet() }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in
                 if let image = image, attached.count < 4 { attached.append(image) }
@@ -1264,28 +1413,39 @@ struct AgentScreen: View {
                 photoItems = []
             }
         }
-        .confirmationDialog(T("بدء محادثة جديدة؟", "Start a new chat?"), isPresented: $confirmClear, titleVisibility: .visible) {
-            Button(T("محادثة جديدة", "New chat"), role: .destructive) { model.clear() }
-        }
     }
 
-    // MARK: Parts
+    // MARK: Top bar (always visible)
 
-    private var header: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                IconBadge(symbol: "sparkles", size: 46)
+    private func barButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.07), in: Circle())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private var topBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                barButton("text.bubble") { showSessions = true }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(T("الوكيل", "Agent"))
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
-                    Text(AISettings.apiKey.isEmpty ? T("أضف المفتاح للبدء", "Add a key to start") : AIEndpoint.serviceName + " · " + AISettings.modelLabel(AISettings.model))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(model.currentTitle)
+                        .font(.headline)
                         .lineLimit(1)
+                    ModelMenu()
                 }
                 Spacer(minLength: 0)
-                MiniButton(symbol: "slider.horizontal.3") { showSettings = true }
-                MiniButton(symbol: "square.and.pencil") { confirmClear = true }
+                barButton("square.and.pencil") {
+                    Haptics.tap()
+                    model.newSession()
+                }
+                .disabled(model.busy)
+                .opacity(model.busy ? 0.4 : 1)
+                barButton("slider.horizontal.3") { showSettings = true }
             }
             Picker("", selection: $modeRaw) {
                 ForEach(AgentMode.allCases, id: \.rawValue) { mode in
@@ -1295,11 +1455,105 @@ struct AgentScreen: View {
             .pickerStyle(.segmented)
             .disabled(model.busy)
         }
-        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+        }
+    }
+
+    // MARK: Messages
+
+    private var messageList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 10) {
+                    if model.items.isEmpty { welcome }
+                    ForEach(model.items) { item in
+                        AgentItemView(item: item, running: model.busy,
+                                      isLastAnswer: item.id == lastAssistantID && model.canRegenerate,
+                                      isLastQuestion: item.id == lastUserID && model.canRegenerate,
+                                      onRegenerate: { model.regenerate() },
+                                      onEdit: {
+                                          if let text = model.takeBackLast() {
+                                              input = text
+                                              typing = true
+                                          }
+                                      })
+                    }
+                    if model.busy { activityRow }
+                    if let message = model.error {
+                        VStack(alignment: .leading, spacing: 8) {
+                            NoticeView(text: message, style: "error")
+                            if model.canRegenerate {
+                                Button {
+                                    model.regenerate()
+                                } label: {
+                                    ActionChip(title: T("حاول مرة ثانية", "Try again"), icon: "arrow.clockwise")
+                                }
+                            }
+                        }
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("end")
+                        .onAppear { atBottom = true }
+                        .onDisappear { atBottom = false }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+            }
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.items.count) { _ in
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: model.activity) { _ in
+                if atBottom { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: model.currentID) { _ in
+                proxy.scrollTo("end", anchor: .bottom)
+            }
+            .onChange(of: scrollRequest) { _ in
+                withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        }
+    }
+
+    @State private var scrollRequest = 0
+
+    private var scrollDownButton: some View {
+        Button {
+            scrollRequest += 1
+        } label: {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+        }
+        .buttonStyle(PressStyle())
+        .padding(.trailing, 18)
+        .padding(.bottom, 12)
+        .transition(.opacity)
     }
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                LogoMark(size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(T("أهلاً، وش نسوي اليوم؟", "Hi, what shall we do today?"))
+                        .font(.headline)
+                    Text(AISettings.apiKey.isEmpty ? T("أضف المفتاح من ⚙ للبدء", "Add a key from ⚙ to start") : AIEndpoint.serviceName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Text(modeRaw == AgentMode.developer.rawValue
                  ? T("أطلب أي تعديل على التطبيق: أقرأ الكود، أعدّله، أرفعه، أنتظر البناء، وأصلح الأخطاء لين ينجح. كل رفع يحتاج موافقتك.",
                      "Ask for any change to the app: I read the code, edit it, commit, wait for the build and fix errors until it passes. Every commit needs your approval.")
@@ -1310,6 +1564,7 @@ struct AgentScreen: View {
             ForEach(suggestions, id: \.self) { text in
                 Button {
                     input = text
+                    typing = true
                 } label: {
                     HStack {
                         Image(systemName: "arrow.up.left")
@@ -1337,7 +1592,7 @@ struct AgentScreen: View {
 
     private var activityRow: some View {
         HStack(spacing: 10) {
-            ProgressView()
+            TypingDots()
             Text(model.activity)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -1348,6 +1603,8 @@ struct AgentScreen: View {
         .glass(16)
     }
 
+    // MARK: Input
+
     private var bottomBar: some View {
         VStack(spacing: 8) {
             if let request = model.approval {
@@ -1356,34 +1613,40 @@ struct AgentScreen: View {
             if !attached.isEmpty { attachmentStrip }
             HStack(alignment: .bottom, spacing: 8) {
                 PhotosPicker(selection: $photoItems, maxSelectionCount: 4, matching: .images) {
-                    Image(systemName: "photo")
-                        .font(.system(size: 16, weight: .bold))
-                        .frame(width: 40, height: 42)
-                        .glass(20)
+                    inputIcon("photo")
                 }
                 .disabled(model.busy)
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
                     Button {
                         showCamera = true
                     } label: {
-                        Image(systemName: "camera")
-                            .font(.system(size: 16, weight: .bold))
-                            .frame(width: 40, height: 42)
-                            .glass(20)
+                        inputIcon("camera")
                     }
                     .disabled(model.busy)
                 }
                 TextField(T("اكتب طلبك…", "Ask anything…"), text: $input, axis: .vertical)
                     .lineLimit(1...6)
+                    .focused($typing)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .glass(22)
+                    .padding(.vertical, 10)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
                 sendButton
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
         .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+        }
+    }
+
+    private func inputIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 36, height: 40)
     }
 
     private var canSend: Bool {
@@ -1401,16 +1664,17 @@ struct AgentScreen: View {
                 attached = []
                 Haptics.tap()
                 model.send(text: text, images: photos)
+                scrollRequest += 1
             }
         } label: {
             Image(systemName: model.busy ? "stop.fill" : "arrow.up")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 42, height: 42)
+                .frame(width: 40, height: 40)
                 .tintFill(Circle())
         }
         .disabled(!model.busy && !canSend)
-        .opacity(!model.busy && !canSend ? 0.5 : 1)
+        .opacity(!model.busy && !canSend ? 0.45 : 1)
     }
 
     private var attachmentStrip: some View {
@@ -1439,19 +1703,248 @@ struct AgentScreen: View {
     }
 }
 
+// MARK: - Typing indicator
+
+struct TypingDots: View {
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 0.35)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate / 0.35) % 3
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                        .opacity(index == step ? 1 : 0.3)
+                }
+            }
+            .frame(width: 28)
+        }
+    }
+}
+
+// MARK: - Model switcher
+
+struct ModelMenu: View {
+    @AppStorage("ai.endpoint") private var endpoint = "official"
+    @AppStorage("ai.model") private var officialModel = "claude-sonnet-5-5"
+    @AppStorage("ai.custom.model") private var customModel = AIEndpoint.defaultModel
+    @AppStorage("ai.custom.fetched") private var fetchedRaw = ""
+
+    private var current: String {
+        return endpoint == "custom" ? customModel : AISettings.modelLabel(officialModel)
+    }
+
+    private func row(_ title: String, _ selected: Bool) -> some View {
+        Group {
+            if selected {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            if endpoint == "custom" {
+                ForEach(AIEndpoint.groups(fetched: fetchedRaw)) { group in
+                    Section(group.title) {
+                        ForEach(group.models) { info in
+                            Button {
+                                customModel = info.id
+                                Haptics.select()
+                            } label: {
+                                row(info.menuTitle, info.id == customModel)
+                            }
+                        }
+                    }
+                }
+            } else {
+                ForEach(AISettings.models, id: \.self) { id in
+                    Button {
+                        officialModel = id
+                        Haptics.select()
+                    } label: {
+                        row(AISettings.modelLabel(id), id == officialModel)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(AIEndpoint.serviceName + " · " + current)
+                    .font(.caption)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Sessions
+
+struct AgentSessionsSheet: View {
+    @ObservedObject private var model = AgentModel.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var renaming: AgentSessionMeta? = nil
+    @State private var newTitle = ""
+    @State private var confirmAll = false
+
+    private var shown: [AgentSessionMeta] {
+        let needle = query.trimmed.lowercased()
+        if needle.isEmpty { return model.sessions }
+        return model.sessions.filter { $0.title.lowercased().contains(needle) }
+    }
+
+    var body: some View {
+        SheetPage(title: T("المحادثات", "Chats")) {
+            Button {
+                model.newSession()
+                dismiss()
+            } label: {
+                Label(T("محادثة جديدة", "New chat"), systemImage: "square.and.pencil")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(model.busy)
+            if model.sessions.count > 4 {
+                FieldBox(title: T("بحث", "Search"), icon: "magnifyingglass", text: $query)
+            }
+            if shown.isEmpty {
+                EmptyState(icon: "text.bubble", title: T("ما في محادثات", "No chats"),
+                           text: T("محادثاتك مع الوكيل تنحفظ هنا تلقائياً", "Your chats with the agent are saved here automatically"))
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(shown) { meta in
+                        sessionRow(meta)
+                    }
+                }
+            }
+            if !model.sessions.isEmpty {
+                Button(role: .destructive) {
+                    confirmAll = true
+                } label: {
+                    Text(T("حذف كل المحادثات", "Delete all chats"))
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(model.busy)
+                .padding(.top, 6)
+            }
+        }
+        .confirmationDialog(T("حذف كل المحادثات؟", "Delete all chats?"), isPresented: $confirmAll, titleVisibility: .visible) {
+            Button(T("حذف الكل", "Delete all"), role: .destructive) { model.deleteAll() }
+        }
+        .alert(T("إعادة تسمية", "Rename"), isPresented: Binding<Bool>(
+            get: { renaming != nil },
+            set: { value in if !value { renaming = nil } })) {
+            TextField(T("العنوان", "Title"), text: $newTitle)
+            Button(T("حفظ", "Save")) {
+                if let meta = renaming { model.rename(meta.id, newTitle) }
+                renaming = nil
+            }
+            Button(T("إلغاء", "Cancel"), role: .cancel) { renaming = nil }
+        }
+    }
+
+    private func sessionRow(_ meta: AgentSessionMeta) -> some View {
+        let isCurrent = meta.id == model.currentID
+        return Button {
+            model.open(meta.id)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isCurrent ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+                    .foregroundStyle(.tint)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(meta.title.isEmpty ? T("محادثة", "Chat") : meta.title)
+                        .font(.subheadline.weight(isCurrent ? .bold : .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(GHDate.ago(meta.updated))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if isCurrent {
+                    Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                }
+            }
+            .padding(14)
+            .glass(18)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(model.busy && !isCurrent)
+        .contextMenu {
+            Button {
+                newTitle = meta.title
+                renaming = meta
+            } label: {
+                Label(T("إعادة تسمية", "Rename"), systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                model.delete(meta.id)
+            } label: {
+                Label(T("حذف", "Delete"), systemImage: "trash")
+            }
+        }
+    }
+}
+
 // MARK: - Item views
 
 struct AgentItemView: View {
     let item: AgentItem
     let running: Bool
+    var isLastAnswer = false
+    var isLastQuestion = false
+    var onRegenerate: () -> Void = {}
+    var onEdit: () -> Void = {}
     @State private var open = false
+    @State private var copied = false
 
     var body: some View {
         switch item.kind {
         case .user:
             ChatBubble(message: AIMessage(role: "user", text: item.text))
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = item.text
+                    } label: {
+                        Label(T("نسخ", "Copy"), systemImage: "doc.on.doc")
+                    }
+                    if isLastQuestion {
+                        Button {
+                            onEdit()
+                        } label: {
+                            Label(T("تعديل وإعادة إرسال", "Edit and resend"), systemImage: "pencil")
+                        }
+                    }
+                }
         case .assistant:
-            ChatBubble(message: AIMessage(role: "assistant", text: item.text))
+            VStack(alignment: .leading, spacing: 6) {
+                ChatBubble(message: AIMessage(role: "assistant", text: item.text))
+                    .contextMenu {
+                        Button {
+                            UIPasteboard.general.string = item.text
+                        } label: {
+                            Label(T("نسخ", "Copy"), systemImage: "doc.on.doc")
+                        }
+                        ShareLink(item: item.text) {
+                            Label(T("مشاركة", "Share"), systemImage: "square.and.arrow.up")
+                        }
+                        if isLastAnswer {
+                            Button {
+                                onRegenerate()
+                            } label: {
+                                Label(T("إعادة التوليد", "Regenerate"), systemImage: "arrow.clockwise")
+                            }
+                        }
+                    }
+                if isLastAnswer { answerActions }
+            }
         case .images:
             HStack(spacing: 6) {
                 Spacer(minLength: 40)
@@ -1466,6 +1959,30 @@ struct AgentItemView: View {
         case .tool:
             toolRow
         }
+    }
+
+    private var answerActions: some View {
+        HStack(spacing: 14) {
+            Button {
+                UIPasteboard.general.string = item.text
+                copied = true
+                Haptics.success()
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            }
+            ShareLink(item: item.text) {
+                Image(systemName: "square.and.arrow.up")
+            }
+            Button {
+                onRegenerate()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
     }
 
     private var statusIcon: some View {

@@ -424,6 +424,215 @@ struct CodeSnippetBox: View {
     }
 }
 
+// MARK: - Light markdown (headings, lists, quotes, tables)
+
+struct MDLine: Identifiable {
+    enum Kind {
+        case paragraph
+        case heading
+        case bullet
+        case number
+        case quote
+        case table
+        case rule
+    }
+
+    let id: Int
+    let kind: Kind
+    let text: String
+    var level: Int = 0
+    var mark: String = ""
+}
+
+enum MarkdownParse {
+    private static func numberPrefix(_ line: String) -> (String, String)? {
+        var digits = ""
+        for character in line {
+            if character.isNumber {
+                digits.append(character)
+            } else {
+                break
+            }
+        }
+        if digits.isEmpty || digits.count > 3 { return nil }
+        let rest = line.dropFirst(digits.count)
+        if rest.hasPrefix(". ") || rest.hasPrefix(") ") {
+            return (digits, String(rest.dropFirst(2)))
+        }
+        return nil
+    }
+
+    static func lines(_ text: String) -> [MDLine] {
+        var out: [MDLine] = []
+        var paragraph: [String] = []
+        var table: [String] = []
+
+        func flush() {
+            if !paragraph.isEmpty {
+                out.append(MDLine(id: out.count, kind: .paragraph, text: paragraph.joined(separator: "\n")))
+                paragraph = []
+            }
+            if !table.isEmpty {
+                out.append(MDLine(id: out.count, kind: .table, text: table.joined(separator: "\n")))
+                table = []
+            }
+        }
+
+        for raw in text.components(separatedBy: "\n") {
+            let indent = raw.prefix(while: { $0 == " " }).count
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("|") {
+                if !paragraph.isEmpty {
+                    out.append(MDLine(id: out.count, kind: .paragraph, text: paragraph.joined(separator: "\n")))
+                    paragraph = []
+                }
+                table.append(line)
+                continue
+            }
+            if !table.isEmpty { flush() }
+            if line.isEmpty {
+                flush()
+                continue
+            }
+            if line == "---" || line == "***" || line == "___" {
+                flush()
+                out.append(MDLine(id: out.count, kind: .rule, text: ""))
+                continue
+            }
+            if line.hasPrefix("#") {
+                let level = line.prefix(while: { $0 == "#" }).count
+                let rest = line.dropFirst(level)
+                if level <= 4 && rest.hasPrefix(" ") {
+                    flush()
+                    out.append(MDLine(id: out.count, kind: .heading, text: String(rest.dropFirst()), level: level))
+                    continue
+                }
+            }
+            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                flush()
+                out.append(MDLine(id: out.count, kind: .bullet, text: String(line.dropFirst(2)), level: min(indent / 2, 3)))
+                continue
+            }
+            if let pair = numberPrefix(line) {
+                flush()
+                out.append(MDLine(id: out.count, kind: .number, text: pair.1, level: min(indent / 2, 3), mark: pair.0))
+                continue
+            }
+            if line.hasPrefix(">") {
+                flush()
+                out.append(MDLine(id: out.count, kind: .quote, text: String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
+                continue
+            }
+            paragraph.append(line)
+        }
+        flush()
+        return out
+    }
+
+    /// Turns a markdown table into aligned plain text.
+    static func tableText(_ text: String) -> String {
+        var rows: [[String]] = []
+        for line in text.components(separatedBy: "\n") {
+            var cells = line.split(separator: "|", omittingEmptySubsequences: false).map { String($0).trimmingCharacters(in: .whitespaces) }
+            if cells.first == "" { cells.removeFirst() }
+            if cells.last == "" { cells.removeLast() }
+            let divider = cells.allSatisfy { cell in !cell.isEmpty && cell.allSatisfy { $0 == "-" || $0 == ":" } }
+            if !divider { rows.append(cells) }
+        }
+        let columns = rows.map { $0.count }.max() ?? 0
+        var widths = Array(repeating: 0, count: columns)
+        for row in rows {
+            for (index, cell) in row.enumerated() { widths[index] = max(widths[index], min(cell.count, 28)) }
+        }
+        var out: [String] = []
+        for (rowIndex, row) in rows.enumerated() {
+            var line = ""
+            for index in 0..<columns {
+                let cell = index < row.count ? String(row[index].prefix(28)) : ""
+                line += cell + String(repeating: " ", count: max(0, widths[index] - cell.count))
+                if index < columns - 1 { line += "  │ " }
+            }
+            out.append(line)
+            if rowIndex == 0 && rows.count > 1 {
+                out.append(widths.map { String(repeating: "─", count: $0) }.joined(separator: "──┼─"))
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+}
+
+struct MarkdownBlock: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(MarkdownParse.lines(text)) { line in
+                row(line)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func row(_ line: MDLine) -> some View {
+        switch line.kind {
+        case .paragraph:
+            Text(RichText.inline(line.text))
+                .font(.body)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .heading:
+            Text(RichText.inline(line.text))
+                .font(line.level <= 1 ? Font.title3.weight(.bold) : (line.level == 2 ? Font.headline : Font.subheadline.weight(.bold)))
+                .padding(.top, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .bullet:
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(line.level == 0 ? "•" : "◦")
+                    .font(.body.weight(.bold))
+                    .foregroundStyle(.tint)
+                Text(RichText.inline(line.text))
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, CGFloat(line.level) * 16)
+        case .number:
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(line.mark + ".")
+                    .font(.body.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.tint)
+                Text(RichText.inline(line.text))
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, CGFloat(line.level) * 16)
+        case .quote:
+            Text(RichText.inline(line.text))
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.accentColor.opacity(0.6)).frame(width: 3)
+                }
+        case .table:
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(MarkdownParse.tableText(line.text))
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        case .rule:
+            Divider().padding(.vertical, 2)
+        }
+    }
+}
+
 struct RichAnswer: View {
     let text: String
 
@@ -433,10 +642,7 @@ struct RichAnswer: View {
                 if part.isCode {
                     CodeSnippetBox(code: part.body)
                 } else {
-                    Text(RichText.inline(part.body))
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    MarkdownBlock(text: part.body)
                 }
             }
         }
