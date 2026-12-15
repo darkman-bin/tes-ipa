@@ -18,6 +18,10 @@ struct AgentSessionMeta: Codable, Identifiable {
     var title: String
     var updated: Date
     var count: Int
+    var mode: String? = nil
+
+    /// Old chats without a mode count as assistant chats.
+    var modeRaw: String { return mode ?? AgentMode.general.rawValue }
 }
 
 struct AgentApproval: Identifiable {
@@ -486,6 +490,7 @@ final class AgentModel: ObservableObject {
         var meta = sessions.first(where: { $0.id == currentID })
             ?? AgentSessionMeta(id: currentID, title: "", updated: Date(), count: 0)
         if meta.title.isEmpty { meta.title = AgentModel.makeTitle(messages) }
+        if meta.mode == nil { meta.mode = sessionMode }
         meta.updated = Date()
         meta.count = messages.count
         sessions.removeAll(where: { $0.id == currentID })
@@ -502,10 +507,14 @@ final class AgentModel: ObservableObject {
         rebuild()
     }
 
+    /// The mode this chat belongs to. Assistant and developer chats never mix.
+    @Published private(set) var sessionMode: String = AgentMode.general.rawValue
+
     func newSession() {
         if busy { return }
         currentID = UUID()
         messages = []
+        sessionMode = mode.rawValue
         resetView()
     }
 
@@ -513,8 +522,26 @@ final class AgentModel: ObservableObject {
         newSession()
     }
 
+    /// Called when the user switches between assistant and developer.
+    /// A chat that already has messages stays in its own mode; a fresh chat starts for the new mode.
+    func modeChanged(_ raw: String) {
+        if raw == sessionMode { return }
+        if busy {
+            UserDefaults.standard.set(sessionMode, forKey: "agent.mode")
+            return
+        }
+        if messages.isEmpty {
+            sessionMode = raw
+            return
+        }
+        newSession()
+    }
+
     func open(_ id: UUID) {
         if busy || id == currentID { return }
+        let target = sessions.first(where: { $0.id == id })?.modeRaw ?? AgentMode.general.rawValue
+        sessionMode = target
+        UserDefaults.standard.set(target, forKey: "agent.mode")
         currentID = id
         messages = AgentModel.readMessages(id)
         resetView()
@@ -1422,7 +1449,10 @@ struct AgentScreen: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: $showSettings) { AgentSettingsSheet() }
-        .onChange(of: modeRaw) { _ in Haptics.select() }
+        .onChange(of: modeRaw) { value in
+            Haptics.select()
+            model.modeChanged(value)
+        }
         .sheet(isPresented: $showSessions) { AgentSessionsSheet() }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in
@@ -1821,11 +1851,33 @@ struct AgentSessionsSheet: View {
     @State private var renaming: AgentSessionMeta? = nil
     @State private var newTitle = ""
     @State private var confirmAll = false
+    @AppStorage("agent.mode") private var modeRaw = "general"
+
+    private var modeSessions: [AgentSessionMeta] {
+        return model.sessions.filter { $0.modeRaw == modeRaw }
+    }
 
     private var shown: [AgentSessionMeta] {
         let needle = query.trimmed.lowercased()
-        if needle.isEmpty { return model.sessions }
-        return model.sessions.filter { $0.title.lowercased().contains(needle) }
+        if needle.isEmpty { return modeSessions }
+        return modeSessions.filter { $0.title.lowercased().contains(needle) }
+    }
+
+    private var modeNote: some View {
+        let isDev = modeRaw == AgentMode.developer.rawValue
+        return HStack(spacing: 8) {
+            Image(systemName: isDev ? "hammer.fill" : "sparkles")
+            Text(isDev ? T("محادثات مطوّر التطبيق فقط", "App developer chats only")
+                       : T("محادثات المساعد فقط", "Assistant chats only"))
+                .font(.subheadline.weight(.semibold))
+            Spacer(minLength: 0)
+            Text(String(modeSessions.count))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(isDev ? Color.orange : Color.accentColor)
+        .padding(12)
+        .glass(14)
     }
 
     var body: some View {
@@ -1838,7 +1890,8 @@ struct AgentSessionsSheet: View {
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(model.busy)
-            if model.sessions.count > 4 {
+            modeNote
+            if modeSessions.count > 4 {
                 FieldBox(title: T("بحث", "Search"), icon: "magnifyingglass", text: $query)
             }
             if shown.isEmpty {
