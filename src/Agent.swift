@@ -443,10 +443,11 @@ final class AgentModel: ObservableObject {
             sessions = list.sorted { $0.updated > $1.updated }
         }
         migrateOldChat()
-        if let first = sessions.first {
-            currentID = first.id
-            messages = AgentModel.readMessages(first.id)
-        }
+        // Every fresh launch starts a new empty chat (old chats stay in the history list)
+        // and always in the general assistant mode, never developer mode.
+        currentID = UUID()
+        messages = []
+        UserDefaults.standard.set(AgentMode.general.rawValue, forKey: "agent.mode")
     }
 
     /// The single chat of older versions becomes the first session.
@@ -1421,6 +1422,7 @@ struct AgentScreen: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: $showSettings) { AgentSettingsSheet() }
+        .onChange(of: modeRaw) { _ in Haptics.select() }
         .sheet(isPresented: $showSessions) { AgentSessionsSheet() }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in
