@@ -188,17 +188,13 @@ enum AgentTools {
                          ["title"]))
         list.append(tool("search_my_notes", "Search the user's voice notes and code snippets saved in the app.",
                          ["query": prop("string", "Words to look for")], ["query"]))
-        list.append(tool("save_snippet", "Save a code snippet in the user's snippets library.",
+        list.append(tool("save_snippet", "Save a code snippet in the user's snippets library, or update one when id is given.",
                          ["title": prop("string", "Title"), "language": prop("string", "Swift, JavaScript, Python, Bash, Git, SQL, JSON, HTML, CSS or Other"),
-                          "code": prop("string", "Code"), "tags": prop("string", "Tags")],
+                          "code": prop("string", "Code"), "tags": prop("string", "Tags"),
+                          "id": prop("string", "Id of a snippet to update (from list_snippets)")],
                          ["title", "code"]))
         list.append(tool("copy_to_clipboard", "Copy text to the phone clipboard.",
                          ["text": prop("string", "Text")], ["text"]))
-        list.append(tool("open_in_app", "Take the user to a screen inside the app: a tab (today, agent, apis, tools, settings), any tool by its name, or a settings section like settings:appearance, settings:permissions, settings:colors. Call list_app_screens first if you are not sure of the exact name.",
-                         ["screen": prop("string", "Screen code or name, for example prayer, qr, settings:permissions, tools")],
-                         ["screen"]))
-        list.append(tool("list_app_screens", "List every screen of the app the agent can open, with its code. Use it before open_in_app when the user's words are vague.",
-                         [:]))
         // App source code (GitHub repository)
         list.append(tool("repo_list_files", "List text files of the app repository (the app's own source code lives in src/).",
                          ["prefix": prop("string", "Optional folder prefix, for example src/")]))
@@ -225,6 +221,7 @@ enum AgentTools {
         list.append(tool("wait_for_build", "Wait until the build of the last commit finishes (can take 5 to 20 minutes). Returns success, or the compiler errors.", [:]))
         list.append(tool("build_status", "Status of the latest builds of the app.", [:]))
         list.append(tool("last_build_errors", "Compiler errors of the most recent failed build.", [:]))
+        list.append(contentsOf: AppTools.definitions)
         if var last = list.popLast() {
             last["cache_control"] = ["type": "ephemeral"]
             list.append(last)
@@ -248,8 +245,6 @@ enum AgentTools {
         case "search_my_notes": return T("بحث في ملاحظاتي", "Search my notes")
         case "save_snippet": return T("حفظ مقتطف", "Save snippet")
         case "copy_to_clipboard": return T("نسخ", "Copy")
-        case "open_in_app": return T("فتح شاشة", "Open a screen")
-        case "list_app_screens": return T("شاشات التطبيق", "App screens")
         case "repo_list_files": return T("ملفات الريبو", "Repo files")
         case "repo_read_file": return T("قراءة ملف", "Read file")
         case "repo_search": return T("بحث في الكود", "Search code")
@@ -262,16 +257,16 @@ enum AgentTools {
         case "wait_for_build": return T("انتظار البناء", "Waiting for build")
         case "build_status": return T("حالة البناء", "Build status")
         case "last_build_errors": return T("أخطاء البناء", "Build errors")
-        default: return name
+        default: return AppTools.label(name) ?? name
         }
     }
 
     static func icon(_ name: String) -> String {
+        if let special = AppTools.icon(name) { return special }
         if name.hasPrefix("repo_") { return "chevron.left.forwardslash.chevron.right" }
         if name.contains("build") { return "hammer.fill" }
         switch name {
         case "http_request", "run_saved_api", "list_saved_apis": return "network"
-        case "open_in_app", "list_app_screens": return "arrow.up.forward.app.fill"
         case "run_javascript": return "terminal.fill"
         case "json_query": return "curlybraces"
         case "prayer_times": return "moon.stars.fill"
@@ -284,7 +279,7 @@ enum AgentTools {
 
     /// One line shown under the tool name.
     static func summary(_ name: String, _ input: JDict) -> String {
-        let keys = ["path", "url", "name", "query", "message", "title", "city", "code"]
+        let keys = ["target", "key", "path", "url", "name", "query", "message", "title", "city", "what", "date", "text", "code", "id"]
         for key in keys {
             let value = AgentText.str(input, key)
             if !value.isEmpty {
@@ -309,6 +304,7 @@ enum AgentPrompts {
         Never invent tool results. If a tool fails, explain it simply and suggest what to do. \
         The app asks the user to approve risky actions itself, so do not ask for permission in text before calling a tool.
         """
+        text += "\n\n" + appControl
         if mode == .developer {
             text += "\n\n" + developer
         } else {
@@ -317,6 +313,24 @@ enum AgentPrompts {
         }
         return text
     }
+
+    static let appControl = """
+    APP CONTROL. You operate the whole Darkman Hub app through tools, exactly as if your hands were on the screen. \
+    Never tell the user your access is limited or that they must do something themselves when a tool can do it; \
+    when unsure what exists, call app_overview or get_settings first.
+    - "Open / take me to / show me X" (افتح، دخلني، روّحني، وريني): call open_screen. It switches tabs, opens tools and sheets, \
+    and scrolls Settings to a section with a highlight. Then answer in one short line saying what is open.
+    - "Change / turn on / turn off X" (غيّر، فعّل، طفّ، خلّ): call set_setting (theme, accent color, language, app icon, text size, \
+    haptics, start tab, prayer city and reminders, AI provider and model, and more). Apply it directly.
+    - "Add this API" (ضيف هذا الـAPI): call create_api with a complete definition, then open it with open=true. Turn every input \
+    into a field with a {{key}} placeholder; put a key the user gave you in a header or a secret field's default. \
+    Choose output_path so the result shows cleanly. For a cURL command pass curl; for exported JSON pass json. \
+    Edit with update_api, remove with delete_api, run with run_saved_api.
+    - Notes, clipboard history, snippets, voice notes, results history, reminders and permissions all have list, save and delete tools.
+    - Some actions need the user's hands (choosing a photo or file, taking a picture, scanning, answering an iOS dialog): \
+    open the right screen and say exactly what to tap.
+    - If something truly does not exist in the app, say so in one line and offer to build it in developer mode.
+    """
 
     static let developer = """
     DEVELOPER MODE. You develop this app itself. Its source code is in the user's GitHub repository, folder src/. \
@@ -621,6 +635,7 @@ final class AgentModel: ObservableObject {
             repairHistory()
             save()
             rebuild()
+            if AppNav.shared.tab != 1 { AppNav.shared.agentUnseen = true }
         }
     }
 
@@ -790,7 +805,7 @@ final class AgentModel: ObservableObject {
 
     // MARK: Approval
 
-    private func ask(_ request: AgentApproval) async -> Bool {
+    func ask(_ request: AgentApproval) async -> Bool {
         if Task.isCancelled { return false }
         Haptics.select()
         return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
@@ -833,16 +848,18 @@ final class AgentModel: ObservableObject {
             if code.trimmed.isEmpty { return AgentOutcome(text: "code is empty", isError: true) }
             var language = AgentText.str(input, "language")
             if !SnippetLanguages.all.contains(language) { language = "Other" }
-            let snippet = Snippet(title: AgentText.str(input, "title"), language: language, code: code,
+            var snippet = Snippet(title: AgentText.str(input, "title"), language: language, code: code,
                                   tags: AgentText.str(input, "tags"), updated: Date())
+            let wanted = AgentText.str(input, "id").trimmed.lowercased()
+            if !wanted.isEmpty, let existing = SnippetStore.shared.items.first(where: { $0.id.uuidString.lowercased() == wanted }) {
+                snippet.id = existing.id
+            }
             SnippetStore.shared.upsert(snippet)
-            return AgentOutcome(text: "Saved in the snippets library.")
+            return AgentOutcome(text: "Saved in the snippets library [id " + snippet.id.uuidString + "].")
         case "copy_to_clipboard":
             UIPasteboard.general.string = AgentText.str(input, "text")
             Haptics.success()
             return AgentOutcome(text: "Copied.")
-        case "open_in_app": return openInApp(input)
-        case "list_app_screens": return listScreens()
         case "repo_list_files", "repo_read_file", "repo_search", "repo_edit_file", "repo_write_file",
              "repo_delete_file", "repo_pending_changes", "repo_discard_changes", "repo_commit_and_build":
             return await repoTool(name, input)
@@ -850,30 +867,9 @@ final class AgentModel: ObservableObject {
         case "build_status": return await buildStatus()
         case "last_build_errors": return await lastErrors()
         default:
+            if let outcome = await appTool(name, input) { return outcome }
             return AgentOutcome(text: "Unknown tool " + name, isError: true)
         }
-    }
-
-    // MARK: In-app navigation
-
-    @MainActor
-    private func openInApp(_ input: JDict) -> AgentOutcome {
-        let asked = AgentText.str(input, "screen").trimmed
-        if asked.isEmpty {
-            return AgentOutcome(text: "screen is empty. Use list_app_screens to see the codes.", isError: true)
-        }
-        guard let target = NavCatalog.target(asked) else {
-            let hint = NavCatalog.match(asked).map { " Maybe you mean " + $0.id + "?" } ?? ""
-            return AgentOutcome(text: "No screen matches \"" + asked + "\"." + hint
-                                + " Use list_app_screens for the full list.", isError: true)
-        }
-        NavDriver.shared.submit(target.id)
-        return AgentOutcome(text: "Opened " + target.id + " (" + target.en + "). The user is looking at it now.")
-    }
-
-    @MainActor
-    private func listScreens() -> AgentOutcome {
-        return AgentOutcome(text: NavCatalog.listing())
     }
 
     private func httpRequest(_ input: JDict) async -> AgentOutcome {
@@ -915,7 +911,7 @@ final class AgentModel: ObservableObject {
     }
 
     private func listAPIs() -> AgentOutcome {
-        let store = APIStore()
+        let store = APIStore.shared
         if store.items.isEmpty { return AgentOutcome(text: "The user has no saved APIs.") }
         var out = ""
         for api in store.items {
@@ -933,7 +929,7 @@ final class AgentModel: ObservableObject {
 
     private func runAPI(_ input: JDict) async -> AgentOutcome {
         let wanted = AgentText.str(input, "name").trimmed
-        let store = APIStore()
+        let store = APIStore.shared
         let found = store.items.first(where: { $0.id.uuidString == wanted })
             ?? store.items.first(where: { $0.name == wanted })
             ?? store.items.first(where: { $0.name.lowercased().contains(wanted.lowercased()) && !wanted.isEmpty })
@@ -2070,6 +2066,7 @@ struct AgentItemView: View {
                         .scaledToFit()
                         .frame(maxHeight: 260)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    ImageActions(image: item.images[index])
                 }
             }
             if open, let result = item.toolResult {

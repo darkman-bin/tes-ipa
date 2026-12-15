@@ -5,13 +5,14 @@ import UIKit
 
 struct APIsScreen: View {
     @EnvironmentObject private var store: APIStore
+    @ObservedObject private var nav = AppNav.shared
     @State private var editing: APIDef? = nil
     @State private var showTemplates = false
     @State private var showImport = false
     @State private var showHistory = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $nav.apisPath) {
             ZStack {
                 BackgroundView()
                 ScrollView {
@@ -192,6 +193,7 @@ struct TemplatesSheet: View {
 }
 
 struct ImportSheet: View {
+    var prefill: String = ""
     @EnvironmentObject private var store: APIStore
     @State private var text = ""
     @State private var message: String? = nil
@@ -219,6 +221,9 @@ struct ImportSheet: View {
             if let message = message {
                 NoticeView(text: message, style: style)
             }
+        }
+        .onAppear {
+            if text.isEmpty && !prefill.isEmpty { text = prefill }
         }
     }
 

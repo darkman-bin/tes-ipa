@@ -222,6 +222,12 @@ struct ChangeItem: Identifiable {
 struct AboutSheet: View {
     private var changes: [ChangeItem] {
         return [
+            ChangeItem(id: 27, icon: "hand.tap.fill",
+                       text: T("الوكيل يتحكم بالتطبيق كامل: يفتح أي شاشة أو قسم، يغيّر أي إعداد، يضيف ويعدّل الـAPIs، ويدير الملاحظات والتذكيرات", "The agent controls the whole app: opens any screen or section, changes any setting, adds and edits APIs, and manages notes and reminders")),
+            ChangeItem(id: 26, icon: "hand.raised.fill",
+                       text: T("قسم «الأذونات» في الإعدادات يعرض حالة كل إذن ويطلبه بضغطة", "A Permissions section in Settings shows every permission and asks for it in one tap")),
+            ChangeItem(id: 25, icon: "square.and.arrow.down",
+                       text: T("استيراد APIs أذكى: يقبل JSON ناقص أو بأسماء حقول مختلفة", "Smarter API import: accepts JSON with missing or differently named keys")),
             ChangeItem(id: 24, icon: "text.bubble.fill",
                        text: T("جلسات للوكيل: محادثات متعددة مع بحث وإعادة تسمية وحذف", "Agent sessions: many chats with search, rename and delete")),
             ChangeItem(id: 23, icon: "rectangle.topthird.inset.filled",

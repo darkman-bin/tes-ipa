@@ -748,9 +748,7 @@ struct RootView: View {
     @AppStorage("accent") private var accent = 0
     @AppStorage("textSize") private var textSize = 1
     @AppStorage("glassFull") private var glassFull = false
-    @State private var tab = Prefs.int("startTab", 0)
     @State private var showSplash = Prefs.bool("splash", true)
-    @ObservedObject private var nav = NavDriver.shared
 
     private var scheme: ColorScheme? {
         if theme == "light" { return ColorScheme.light }
@@ -764,7 +762,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            MainTabs(tab: $tab)
+            MainTabs()
                 .id(rebuildKey)
             if showSplash {
                 SplashView {
@@ -798,13 +796,12 @@ struct TextScale: ViewModifier {
 }
 
 struct MainTabs: View {
-    @Binding var tab: Int
-    @StateObject private var apiStore = APIStore()
-    @ObservedObject private var nav = NavDriver.shared
+    @ObservedObject private var nav = AppNav.shared
+    @ObservedObject private var apiStore = APIStore.shared
 
     var body: some View {
-        TabView(selection: $tab) {
-            TodayScreen(go: { (index: Int) -> Void in tab = index })
+        TabView(selection: $nav.tab) {
+            TodayScreen(go: { (index: Int) -> Void in nav.tab = index })
                 .tabItem { Label(T("اليوم", "Today"), systemImage: "sun.max.fill") }
                 .tag(0)
             AgentScreen()
@@ -821,13 +818,11 @@ struct MainTabs: View {
                 .tag(4)
         }
         .environmentObject(apiStore)
-        .onChange(of: nav.request) { request in
-            guard let id = request else { return }
-            let target = NavCatalog.target(id)
-            let wanted = target?.tab ?? NavCatalog.toolsTab
-            if tab != wanted {
-                withAnimation(.easeInOut(duration: 0.22)) { tab = wanted }
-            }
+        .overlay(alignment: .bottom) {
+            AgentFloatingBar()
+        }
+        .sheet(item: $nav.sheet) { sheet in
+            AppSheetView(sheet: sheet)
         }
     }
 }

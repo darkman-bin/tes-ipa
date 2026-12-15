@@ -61,6 +61,196 @@ struct APIDef: Codable, Identifiable, Hashable {
     var note = ""
 }
 
+// MARK: - Tolerant reading (missing or differently named keys fall back to defaults)
+
+struct AnyKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+
+    init(_ text: String) {
+        stringValue = text
+        intValue = nil
+    }
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        intValue = nil
+    }
+
+    init?(intValue: Int) {
+        stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
+enum Lenient {
+    static func text(_ box: KeyedDecodingContainer<AnyKey>, _ keys: [String], _ fallback: String = "") -> String {
+        for key in keys {
+            let name = AnyKey(key)
+            if let value = try? box.decodeIfPresent(String.self, forKey: name) { return value }
+            if let value = try? box.decodeIfPresent(Int.self, forKey: name) { return String(value) }
+            if let value = try? box.decodeIfPresent(Double.self, forKey: name) { return String(value) }
+            if let value = try? box.decodeIfPresent(Bool.self, forKey: name) { return value ? "true" : "false" }
+        }
+        return fallback
+    }
+
+    static func flag(_ box: KeyedDecodingContainer<AnyKey>, _ keys: [String], _ fallback: Bool) -> Bool {
+        for key in keys {
+            let name = AnyKey(key)
+            if let value = try? box.decodeIfPresent(Bool.self, forKey: name) { return value }
+            if let value = try? box.decodeIfPresent(Int.self, forKey: name) { return value != 0 }
+            if let value = try? box.decodeIfPresent(String.self, forKey: name) {
+                let lower = value.lowercased()
+                return lower == "true" || lower == "1" || lower == "yes"
+            }
+        }
+        return fallback
+    }
+
+    static func number(_ box: KeyedDecodingContainer<AnyKey>, _ keys: [String], _ fallback: Int) -> Int {
+        for key in keys {
+            let name = AnyKey(key)
+            if let value = try? box.decodeIfPresent(Int.self, forKey: name) { return value }
+            if let value = try? box.decodeIfPresent(Double.self, forKey: name) { return Int(value) }
+            if let value = try? box.decodeIfPresent(String.self, forKey: name), let whole = Int(value.trimmed) { return whole }
+        }
+        return fallback
+    }
+
+    static func uuid(_ box: KeyedDecodingContainer<AnyKey>) -> UUID {
+        if let value = try? box.decodeIfPresent(String.self, forKey: AnyKey("id")), let id = UUID(uuidString: value) {
+            return id
+        }
+        return UUID()
+    }
+
+    static func pairs(_ box: KeyedDecodingContainer<AnyKey>, _ keys: [String]) -> [KV] {
+        for key in keys {
+            let name = AnyKey(key)
+            if let list = try? box.decodeIfPresent([KV].self, forKey: name) { return list }
+            if let map = try? box.decodeIfPresent([String: String].self, forKey: name) {
+                var out: [KV] = []
+                for item in map.keys.sorted() { out.append(KV(key: item, value: map[item] ?? "")) }
+                return out
+            }
+        }
+        return []
+    }
+}
+
+extension KV {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: AnyKey.self)
+        self.init()
+        id = Lenient.uuid(box)
+        key = Lenient.text(box, ["key", "name"])
+        value = Lenient.text(box, ["value"])
+    }
+}
+
+extension APIField {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: AnyKey.self)
+        self.init()
+        id = Lenient.uuid(box)
+        key = Lenient.text(box, ["key", "name"])
+        label = Lenient.text(box, ["label", "title"], key)
+        kind = Meta.normalizeKind(Lenient.text(box, ["kind", "type"], "text"))
+        place = Meta.normalizePlace(Lenient.text(box, ["place", "in", "location"], "query"))
+        defaultValue = Lenient.text(box, ["defaultValue", "default", "default_value"])
+        placeholder = Lenient.text(box, ["placeholder", "hint"])
+        isRequired = Lenient.flag(box, ["isRequired", "required"], false)
+        if let list = try? box.decodeIfPresent([String].self, forKey: AnyKey("options")) {
+            options = list.joined(separator: ",")
+        } else {
+            options = Lenient.text(box, ["options"])
+        }
+        dependsKey = Lenient.text(box, ["dependsKey", "depends_key"])
+        dependsValue = Lenient.text(box, ["dependsValue", "depends_value"])
+        sendEmpty = Lenient.flag(box, ["sendEmpty", "send_empty"], false)
+    }
+}
+
+extension Condition {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: AnyKey.self)
+        self.init()
+        id = Lenient.uuid(box)
+        srcType = Lenient.text(box, ["srcType", "source"], "json")
+        srcKey = Lenient.text(box, ["srcKey", "key", "path"])
+        op = Lenient.text(box, ["op", "operator"], "equals")
+        value = Lenient.text(box, ["value"])
+    }
+}
+
+extension Rule {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: AnyKey.self)
+        self.init()
+        id = Lenient.uuid(box)
+        name = Lenient.text(box, ["name"])
+        matchAll = Lenient.flag(box, ["matchAll", "all"], true)
+        conditions = (try? box.decodeIfPresent([Condition].self, forKey: AnyKey("conditions"))) ?? []
+        action = Lenient.text(box, ["action"], "text")
+        template = Lenient.text(box, ["template", "text"])
+        style = Lenient.text(box, ["style"], "info")
+    }
+}
+
+extension APIDef {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: AnyKey.self)
+        self.init()
+        id = Lenient.uuid(box)
+        name = Lenient.text(box, ["name", "title"])
+        icon = Lenient.text(box, ["icon"], "bolt.fill")
+        colorIndex = max(0, min(7, Lenient.number(box, ["colorIndex", "color"], 0)))
+        let verb = Lenient.text(box, ["method"], "GET").uppercased()
+        method = Meta.methods.contains(verb) ? verb : "GET"
+        url = Lenient.text(box, ["url", "endpoint"])
+        headers = Lenient.pairs(box, ["headers"])
+        staticQuery = Lenient.pairs(box, ["staticQuery", "static_query", "query", "params"])
+        fields = (try? box.decodeIfPresent([APIField].self, forKey: AnyKey("fields"))) ?? []
+        let mode = Lenient.text(box, ["bodyMode", "body_mode"], "none").lowercased()
+        bodyMode = Meta.bodyModes.contains(mode) ? mode : "none"
+        bodyRaw = Lenient.text(box, ["bodyRaw", "body_raw", "body"])
+        let output = Lenient.text(box, ["outputType", "output_type"], "auto").lowercased()
+        outputType = Meta.outputs.contains(output) ? output : "auto"
+        outputPath = Lenient.text(box, ["outputPath", "output_path"])
+        rules = (try? box.decodeIfPresent([Rule].self, forKey: AnyKey("rules"))) ?? []
+        script = Lenient.text(box, ["script"])
+        note = Lenient.text(box, ["note", "description"])
+    }
+}
+
+extension Meta {
+    static func normalizeKind(_ raw: String) -> String {
+        let value = raw.lowercased().trimmed
+        if kinds.contains(value) { return value }
+        switch value {
+        case "textarea", "long", "longtext", "paragraph": return "multiline"
+        case "int", "integer", "float", "double", "decimal": return "number"
+        case "link", "uri": return "url"
+        case "password", "key", "token", "apikey", "api_key": return "secret"
+        case "select", "enum", "list", "dropdown", "options": return "choice"
+        case "bool", "boolean", "switch", "checkbox": return "toggle"
+        default: return "text"
+        }
+    }
+
+    static func normalizePlace(_ raw: String) -> String {
+        let value = raw.lowercased().trimmed
+        if places.contains(value) { return value }
+        switch value {
+        case "path", "template", "none", "inline": return "url"
+        case "headers": return "header"
+        case "json", "form", "data", "payload": return "body"
+        default: return "query"
+        }
+    }
+}
+
 // MARK: - Option lists and titles
 
 enum Meta {
@@ -638,6 +828,9 @@ final class APIRunner: ObservableObject {
 
 @MainActor
 final class APIStore: ObservableObject {
+    /// One store for the whole app, so the APIs tab, Today and the agent always see the same list.
+    static let shared = APIStore()
+
     @Published var items: [APIDef] = []
     @Published var favorites: Set<UUID> = []
     private let storageKey = "apis.v1"

@@ -94,6 +94,7 @@ struct SettingDivider: View {
 
 struct SettingsScreen: View {
     @EnvironmentObject private var store: APIStore
+    @ObservedObject private var nav = AppNav.shared
     @AppStorage("lang") private var lang = "auto"
     @AppStorage("theme") private var theme = "dark"
     @AppStorage("accent") private var accent = 0
@@ -115,42 +116,36 @@ struct SettingsScreen: View {
     @State private var confirm = ""
     @State private var showConfirm = false
     @State private var message: String? = nil
-    @State private var path: [String] = []
-    @ObservedObject private var nav = NavDriver.shared
 
     private let timeouts: [Int] = [10, 20, 30, 60, 120]
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             ZStack {
                 BackgroundView()
-                ScrollView {
-                    VStack(spacing: 18) {
-                        ScreenHeader(title: T("الإعدادات", "Settings"),
-                                     subtitle: T("خصّص التطبيق على ذوقك", "Make the app yours"),
-                                     icon: "gearshape.fill")
-                        languageGroup
-                        appearanceGroup
-                        iconGroup
-                        behaviorGroup
-                        dataGroup
-                        helpGroup
-                        aboutFooter
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 18) {
+                            ScreenHeader(title: T("الإعدادات", "Settings"),
+                                         subtitle: T("خصّص التطبيق على ذوقك", "Make the app yours"),
+                                         icon: "gearshape.fill")
+                            section("language") { languageGroup }
+                            section("appearance") { appearanceGroup }
+                            section("icon") { iconGroup }
+                            section("permissions") { permissionsGroup }
+                            section("behavior") { behaviorGroup }
+                            section("data") { dataGroup }
+                            section("help") { helpGroup }
+                            aboutFooter
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 30)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 30)
+                    .onAppear { focus(proxy) }
+                    .onChange(of: nav.settingsTarget) { _ in focus(proxy) }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { id in
-                SettingsSection(id)
-            }
-        }
-        .onChange(of: nav.request) { request in
-            applyNav(request)
-        }
-        .onAppear {
-            applyNav(nav.request)
         }
         .sheet(isPresented: $showImport) {
             ImportSheet().environmentObject(store)
@@ -169,15 +164,33 @@ struct SettingsScreen: View {
         }
     }
 
-    private func applyNav(_ request: String?) {
-        guard let id = request else { return }
-        if NavLane.lane(tab: NavLane.tab(for: id)) != .settings { return }
-        if id == "settings" {
-            path = []
-        } else if let route = NavCatalog.target(id)?.route, route.hasPrefix("settings:") {
-            path = [route]
+    // MARK: Sections the agent can open
+
+    private func section<Content: View>(_ id: String, @ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .modifier(FlashFrame(on: nav.highlight == id))
+            .id(id)
+    }
+
+    private func focus(_ proxy: ScrollViewProxy) {
+        guard let target = nav.settingsTarget else { return }
+        nav.settingsTarget = nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            withAnimation(.easeInOut(duration: 0.45)) {
+                proxy.scrollTo(target, anchor: .top)
+            }
+            nav.highlight = target
+            Haptics.select()
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if nav.highlight == target { nav.highlight = nil }
         }
-        nav.consume(id)
+    }
+
+    private var permissionsGroup: some View {
+        SettingGroup(title: T("الأذونات", "Permissions")) {
+            PermissionsPanel()
+        }
     }
 
     // MARK: Groups
@@ -403,11 +416,6 @@ struct SettingsScreen: View {
                           subtitle: T("كيف تستخدم كل قسم", "How to use each section")) {
                 showGuide = true
             }
-            SettingDivider()
-            SettingButton(icon: "gear", color: Palette.color(1), title: T("أذونات التطبيق", "App permissions"),
-                          subtitle: T("الكاميرا والصور من إعدادات الآيفون", "Camera and Photos in iPhone Settings")) {
-                openSystemSettings()
-            }
         }
     }
 
@@ -472,12 +480,6 @@ struct SettingsScreen: View {
         message = text
         Haptics.success()
     }
-
-    private func openSystemSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
-        }
-    }
 }
 
 // MARK: - Guide
@@ -493,8 +495,8 @@ struct GuideSheet: View {
     private var items: [GuideItem] {
         return [
             GuideItem(id: 0, icon: "sparkles", title: T("الوكيل", "Agent"),
-                      text: T("اكتب طلبك بالعربي أو أرسل صورة، والوكيل يستخدم أدوات التطبيق بنفسه. في وضع المطوّر يعدّل كود التطبيق ويبنيه ويصلح أخطاءه.",
-                              "Type a request or send a photo and the agent uses the app's tools itself. In developer mode it edits the app's code, builds it and fixes its errors.")),
+                      text: T("اكتب طلبك بالعربي أو أرسل صورة، والوكيل يتحكم بالتطبيق كامل: «افتح الإعدادات قسم الأذونات»، «غيّر اللون للأخضر»، «ضيف هذا الـAPI». في وضع المطوّر يعدّل كود التطبيق ويبنيه ويصلح أخطاءه.",
+                              "Type a request or send a photo and the agent controls the whole app: “open Settings, Permissions”, “make the color green”, “add this API”. In developer mode it edits the app's code, builds it and fixes its errors.")),
             GuideItem(id: 1, icon: "curlybraces", title: T("الـAPIs", "APIs"),
                       text: T("أضف أي API بنفسك: الرابط، الحقول، الشروط، وطريقة عرض النتيجة. استخدم القوالب للبدء، وجافاسكربت للحالات المتقدمة.",
                               "Add any API yourself: the link, fields, conditions and how the result looks. Start from a template; use JavaScript for advanced cases.")),
@@ -544,218 +546,5 @@ struct GuideSheet: View {
                 .glass(22)
             }
         }
-    }
-}
-
-// MARK: - Settings section (agent navigation)
-
-/// A pushed page that re-shows one settings group on its own.
-/// Route codes come from NavCatalog: "settings:appearance" and so on.
-struct SettingsSection: View {
-    let id: String
-    @AppStorage("lang") private var lang = "auto"
-    @AppStorage("theme") private var theme = "dark"
-    @AppStorage("accent") private var accent = 0
-    @AppStorage("bg") private var background = "aurora"
-    @AppStorage("glassFull") private var glassFull = false
-    @AppStorage("splash") private var splash = true
-    @AppStorage("history") private var keepHistory = true
-    @AppStorage("textSize") private var textSize = 1
-    @AppStorage("haptics") private var haptics = true
-    @AppStorage("timeout") private var timeout = 30
-    @AppStorage("details") private var details = false
-    @AppStorage("autosave") private var autosave = false
-    @AppStorage("remember") private var remember = true
-    @AppStorage("startTab") private var startTab = 0
-
-    private var info: NavTarget? {
-        return NavCatalog.target("settings:" + id)
-    }
-
-    var body: some View {
-        ToolPage(title: info?.title ?? T("قسم", "Section")) {
-            if let target = info {
-                Text(T("من صفحة الإعدادات الكاملة", "From the full settings page"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                content
-            } else {
-                EmptyState(icon: "questionmark.circle", title: T("قسم غير معروف", "Unknown section"),
-                           text: T("ما لقينا هذا القسم في الإعدادات", "We could not find this settings section"))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch id {
-        case "language":
-            SettingGroup(title: T("اللغة", "Language")) {
-                Picker("", selection: $lang) {
-                    Text(T("تلقائي", "Auto")).tag("auto")
-                    Text("العربية").tag("ar")
-                    Text("English").tag("en")
-                }
-                .pickerStyle(.segmented)
-                .padding(.vertical, 6)
-            }
-        case "appearance":
-            SettingGroup(title: T("المظهر", "Appearance")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(T("النمط", "Theme")).font(.subheadline).foregroundStyle(.secondary)
-                    Picker("", selection: $theme) {
-                        Text(T("النظام", "System")).tag("system")
-                        Text(T("فاتح", "Light")).tag("light")
-                        Text(T("داكن", "Dark")).tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.vertical, 6)
-                SettingDivider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(T("الخلفية", "Background")).font(.subheadline).foregroundStyle(.secondary)
-                    Picker("", selection: $background) {
-                        Text(T("شفق", "Aurora")).tag("aurora")
-                        Text(T("تدرّج", "Gradient")).tag("gradient")
-                        Text(T("سادة", "Plain")).tag("plain")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.vertical, 6)
-                SettingDivider()
-                SettingRow(icon: "sparkles", color: Palette.color(5), title: T("زجاج كامل", "Full glass")) {
-                    Toggle("", isOn: $glassFull).labelsHidden()
-                }
-                SettingDivider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(T("حجم الخط", "Text size")).font(.subheadline).foregroundStyle(.secondary)
-                    Picker("", selection: $textSize) {
-                        Text(T("صغير", "Small")).tag(0)
-                        Text(T("عادي", "Normal")).tag(1)
-                        Text(T("كبير", "Large")).tag(2)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.vertical, 6)
-            }
-        case "colors":
-            accentPicker
-        case "icon":
-            SettingGroup(title: T("أيقونة التطبيق", "App icon")) {
-                AppIconPicker()
-            }
-        case "behavior":
-            SettingGroup(title: T("السلوك", "Behavior")) {
-                SettingRow(icon: "iphone.radiowaves.left.and.right", color: Palette.color(1),
-                           title: T("الاهتزاز", "Haptics")) {
-                    Toggle("", isOn: $haptics).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "photo.badge.arrow.down.fill", color: Palette.color(3),
-                           title: T("حفظ الصور تلقائياً", "Auto-save images")) {
-                    Toggle("", isOn: $autosave).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "clock.arrow.circlepath", color: Palette.color(5),
-                           title: T("حفظ السجل", "Keep history")) {
-                    Toggle("", isOn: $keepHistory).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "play.rectangle.fill", color: Palette.color(0),
-                           title: T("شاشة البداية", "Splash screen")) {
-                    Toggle("", isOn: $splash).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "text.badge.checkmark", color: Palette.color(4),
-                           title: T("تذكّر المدخلات", "Remember inputs")) {
-                    Toggle("", isOn: $remember).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "chevron.left.forwardslash.chevron.right", color: Palette.color(0),
-                           title: T("تفاصيل الرد", "Response details")) {
-                    Toggle("", isOn: $details).labelsHidden()
-                }
-                SettingDivider()
-                SettingRow(icon: "timer", color: Palette.color(6), title: T("مهلة الاتصال", "Request timeout")) {
-                    Picker("", selection: $timeout) {
-                        ForEach([10, 20, 30, 60, 120], id: \.self) { value in
-                            Text(String(value) + T(" ث", " s")).tag(value)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-                SettingDivider()
-                SettingRow(icon: "rectangle.stack.fill", color: Palette.color(2), title: T("التبويب الأول", "Start tab")) {
-                    Picker("", selection: $startTab) {
-                        Text(T("اليوم", "Today")).tag(0)
-                        Text(T("الوكيل", "Agent")).tag(1)
-                        Text(T("الـAPIs", "APIs")).tag(2)
-                        Text(T("الأدوات", "Tools")).tag(3)
-                        Text(T("الإعدادات", "Settings")).tag(4)
-                    }
-                    .pickerStyle(.menu)
-                }
-            }
-        case "permissions":
-            SettingGroup(title: T("أذونات التطبيق", "App permissions")) {
-                SettingButton(icon: "gear", color: Palette.color(1),
-                              title: T("فتح إعدادات الآيفون", "Open iPhone Settings"),
-                              subtitle: T("الكاميرا والصور والموقع من هنا", "Camera, Photos and Location live here")) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-            }
-        case "data", "help":
-            EmptyState(icon: "arrow.uturn.backward.square",
-                       title: T("من الإعدادات", "From Settings"),
-                       text: T("هذا القسم متاح من صفحة الإعدادات الكاملة",
-                               "This section lives on the full settings page"))
-        default:
-            EmptyState(icon: "questionmark.circle", title: T("قسم غير معروف", "Unknown section"),
-                       text: T("ما لقينا هذا القسم في الإعدادات", "We could not find this settings section"))
-        }
-    }
-
-    private var accentPicker: some View {
-        let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
-        return SettingGroup(title: T("لون التطبيق", "Accent color")) {
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(0..<Palette.items.count, id: \.self) { index in
-                    swatch(index)
-                }
-            }
-            .padding(.vertical, 6)
-        }
-    }
-
-    private func swatch(_ index: Int) -> some View {
-        let item = Palette.items[index]
-        let selected = accent == index
-        return Button {
-            accent = index
-            Haptics.select()
-        } label: {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle().fill(item.color)
-                    Circle().fill(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.0)],
-                                                 startPoint: .top, endPoint: .bottom))
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 15, weight: .heavy))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .frame(width: 40, height: 40)
-                .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.8 : 0.0), lineWidth: 2).padding(-4))
-                Text(Prefs.isArabic ? item.ar : item.en)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(PressStyle())
     }
 }

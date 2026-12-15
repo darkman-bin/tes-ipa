@@ -258,6 +258,7 @@ struct TodayScreen: View {
         .task { await DeployStore.shared.autoCheckOnce() }
         .task { await PrayerStore.shared.onLaunch() }
     }
+
     // MARK: Sections
 
     private var hero: some View {

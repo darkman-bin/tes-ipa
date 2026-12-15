@@ -985,6 +985,9 @@ struct TextUtilsTool: View {
             }
             if !output.isEmpty { outputCard }
         }
+        .onAppear {
+            if let value = AppNav.shared.takeHandoff("textools") { input = value }
+        }
     }
 
     private var stats: String {

@@ -924,6 +924,9 @@ struct JSONStudio: View {
         .onChange(of: input) { _ in
             validateQuietly()
         }
+        .onAppear {
+            if let value = AppNav.shared.takeHandoff("json") { input = value }
+        }
     }
 
     // MARK: Cards
