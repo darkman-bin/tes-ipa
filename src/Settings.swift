@@ -116,7 +116,7 @@ struct SettingsScreen: View {
     @State private var showConfirm = false
     @State private var message: String? = nil
     @State private var path: [String] = []
-    @ObservedObject private var nav = NavDriver.shared
+    @ObservedObject private var nav = AppNav.shared
 
     private let timeouts: [Int] = [10, 20, 30, 60, 120]
 
@@ -146,11 +146,11 @@ struct SettingsScreen: View {
                 SettingsSection(id: id)
             }
         }
-        .onChange(of: nav.request) { request in
+        .onChange(of: nav.settingsTarget) { request in
             applyNav(request)
         }
         .onAppear {
-            applyNav(nav.request)
+            applyNav(nav.settingsTarget)
         }
         .sheet(isPresented: $showImport) {
             ImportSheet().environmentObject(store)
@@ -171,13 +171,13 @@ struct SettingsScreen: View {
 
     private func applyNav(_ request: String?) {
         guard let id = request else { return }
-        if NavLane.lane(tab: NavLane.tab(for: id)) != .settings { return }
-        if id == "settings" {
+        let known = ["language", "appearance", "colors", "icon", "behavior", "permissions"]
+        if known.contains(id) {
+            path = [id]
+        } else {
             path = []
-        } else if let route = NavCatalog.target(id)?.route, route.hasPrefix("settings:") {
-            path = [route]
         }
-        nav.consume(id)
+        nav.settingsTarget = nil
     }
 
     // MARK: Groups
@@ -568,13 +568,21 @@ struct SettingsSection: View {
     @AppStorage("remember") private var remember = true
     @AppStorage("startTab") private var startTab = 0
 
-    private var info: NavTarget? {
-        return NavCatalog.target("settings:" + id)
+    private var sectionTitle: String {
+        switch id {
+        case "language": return T("اللغة", "Language")
+        case "appearance": return T("المظهر", "Appearance")
+        case "colors": return T("الألوان", "Colors")
+        case "icon": return T("أيقونة التطبيق", "App icon")
+        case "behavior": return T("السلوك", "Behavior")
+        case "permissions": return T("الأذونات", "Permissions")
+        default: return T("قسم", "Section")
+        }
     }
 
     var body: some View {
-        ToolPage(title: info?.title ?? T("قسم", "Section")) {
-            if let target = info {
+        ToolPage(title: sectionTitle) {
+            if !id.isEmpty {
                 Text(T("من صفحة الإعدادات الكاملة", "From the full settings page"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
